@@ -1,0 +1,301 @@
+<script>
+  /**
+   * Editor visual de Planos 2000x2000 px:
+   * - Subir imagen de plano a Drive
+   * - Dibujar rectángulos de estanterías
+   * - Marcar punto de Puerta / Entrega
+   * - Asignar ítems (código + nivel letra + ubicación número) a cada rectángulo
+   */
+  const EDITOR = {
+    piso: 'SOTANO',
+    mode: 'SELECT', // SELECT | DRAW_RECT | SET_DOOR
+    selectedRackId: null,
+    isDrawing: false,
+    startX: 0,
+    startY: 0,
+    draftRect: null
+  };
+
+  function initEditorAfterState() {
+    const canvas = document.getElementById('editorCanvas');
+    if (!canvas) return;
+
+    const getCoords = (evt) => {
+      const rect = canvas.getBoundingClientRect();
+      const clientX = evt.touches ? evt.touches[0].clientX : evt.clientX;
+      const clientY = evt.touches ? evt.touches[0].clientY : evt.clientY;
+      return {
+        x: Math.round(((clientX - rect.left) / rect.width) * 2000),
+        y: Math.round(((clientY - rect.top) / rect.height) * 2000)
+      };
+    };
+
+    canvas.addEventListener('pointerdown', (e) => {
+      const pt = getCoords(e);
+      if (EDITOR.mode === 'SET_DOOR') {
+        google.script.run
+          .withSuccessHandler(() => {
+            manualSync();
+            setEditorMode('SELECT');
+          })
+          .guardarPuertaPiso(EDITOR.piso, pt.x, pt.y);
+        return;
+      }
+
+      if (EDITOR.mode === 'DRAW_RECT') {
+        EDITOR.isDrawing = true;
+        EDITOR.startX = pt.x;
+        EDITOR.startY = pt.y;
+        EDITOR.draftRect = { x: pt.x, y: pt.y, width: 1, height: 1 };
+        return;
+      }
+
+      // Modo SELECT: buscar rectángulo tocado
+      const ests = (APP.state.estanterias || []).filter((r) => r.piso === EDITOR.piso);
+      const hit = ests.find((r) => pt.x >= r.x && pt.x <= r.x + r.width && pt.y >= r.y && pt.y <= r.y + r.height);
+      selectRack(hit ? hit.estanteria_id : null);
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (!EDITOR.isDrawing || EDITOR.mode !== 'DRAW_RECT') return;
+      const pt = getCoords(e);
+      EDITOR.draftRect = {
+        x: Math.min(EDITOR.startX, pt.x),
+        y: Math.min(EDITOR.startY, pt.y),
+        width: Math.max(20, Math.abs(pt.x - EDITOR.startX)),
+        height: Math.max(20, Math.abs(pt.y - EDITOR.startY))
+      };
+      renderEditorCanvas();
+    });
+
+    canvas.addEventListener('pointerup', () => {
+      if (!EDITOR.isDrawing || EDITOR.mode !== 'DRAW_RECT') return;
+      EDITOR.isDrawing = false;
+      const d = EDITOR.draftRect;
+      EDITOR.draftRect = null;
+      if (d && d.width > 25 && d.height > 25) {
+        const num = prompt('Número o lado de esta estantería (ej: 04 o 04-A):');
+        if (num) {
+          google.script.run
+            .withSuccessHandler((res) => {
+              EDITOR.selectedRackId = res.estanteria_id;
+              setEditorMode('SELECT');
+              manualSync();
+              setTimeout(renderEditorCanvas, 600);
+            })
+            .guardarEstanteria({
+              piso: EDITOR.piso,
+              numero_lado: num,
+              etiqueta: 'Est. ' + num,
+              x: d.x,
+              y: d.y,
+              width: d.width,
+              height: d.height
+            });
+        }
+      }
+      renderEditorCanvas();
+    });
+
+    setEditorMode('SELECT');
+    renderEditorCanvas();
+  }
+
+  function onEditorPisoChange() {
+    EDITOR.piso = document.getElementById('editorPisoSelect').value;
+    EDITOR.selectedRackId = null;
+    selectRack(null);
+    renderEditorCanvas();
+  }
+
+  function setEditorMode(mode) {
+    EDITOR.mode = mode;
+    const hint = document.getElementById('editorHint');
+    if (mode === 'SELECT') hint.textContent = 'Haz clic en un rectángulo para editarlo o asignarle códigos.';
+    if (mode === 'DRAW_RECT') hint.textContent = 'Arrastra sobre el plano para dibujar una estantería.';
+    if (mode === 'SET_DOOR') hint.textContent = 'Haz clic donde queda la puerta / zona de entrega del piso.';
+  }
+
+  function selectRack(estanteriaId) {
+    EDITOR.selectedRackId = estanteriaId;
+    const infoEl = document.getElementById('selectedRackInfo');
+    const formEl = document.getElementById('rackForm');
+    if (!estanteriaId) {
+      infoEl.textContent = 'Selecciona un rectángulo en el mapa o dibuja uno nuevo.';
+      formEl.style.display = 'none';
+      renderEditorCanvas();
+      return;
+    }
+
+    const rack = (APP.state.estanterias || []).find((r) => r.estanteria_id === estanteriaId);
+    if (!rack) return;
+    infoEl.innerHTML = `<strong>Seleccionada:</strong> ${escapeHtml(rack.etiqueta)} (${rack.width}×${rack.height} px)`;
+    document.getElementById('rackNumLado').value = rack.numero_lado || '';
+    formEl.style.display = 'block';
+    renderEditorCanvas();
+  }
+
+  function saveSelectedRack() {
+    const rack = (APP.state.estanterias || []).find((r) => r.estanteria_id === EDITOR.selectedRackId);
+    if (!rack) return;
+    const num = document.getElementById('rackNumLado').value.trim();
+    google.script.run
+      .withSuccessHandler(() => manualSync())
+      .guardarEstanteria({
+        estanteria_id: rack.estanteria_id,
+        piso: rack.piso,
+        numero_lado: num,
+        etiqueta: 'Est. ' + num,
+        x: rack.x,
+        y: rack.y,
+        width: rack.width,
+        height: rack.height
+      });
+  }
+
+  function deleteSelectedRack() {
+    if (!EDITOR.selectedRackId || !confirm('¿Eliminar esta estantería del plano?')) return;
+    google.script.run
+      .withSuccessHandler(() => {
+        selectRack(null);
+        manualSync();
+      })
+      .eliminarEstanteria(EDITOR.selectedRackId);
+  }
+
+  function saveCatalogItemFromEditor() {
+    if (!EDITOR.selectedRackId) return;
+    const payload = {
+      codigo: document.getElementById('catCodigo').value.trim(),
+      descripcion: document.getElementById('catDesc').value.trim(),
+      piso: EDITOR.piso,
+      estanteria_id: EDITOR.selectedRackId,
+      nivel: document.getElementById('catNivel').value.trim(),
+      ubicacion: document.getElementById('catUbic').value.trim()
+    };
+    if (!payload.codigo) {
+      alert('Ingresa el código del ítem.');
+      return;
+    }
+    google.script.run
+      .withSuccessHandler((res) => {
+        alert(`✅ Guardado ${res.codigo} en ${res.nomenclatura}`);
+        document.getElementById('catCodigo').value = '';
+        document.getElementById('catDesc').value = '';
+        document.getElementById('catNivel').value = '';
+        document.getElementById('catUbic').value = '';
+        manualSync();
+      })
+      .guardarProductoCatalogo(payload);
+  }
+
+  function importarLoteCatalogo() {
+    const raw = document.getElementById('bulkCatalogText').value.trim();
+    if (!raw) return;
+    const lines = raw.split(/\r?\n/).filter((l) => l.trim());
+    const rows = lines.map((line) => {
+      const parts = line.split(/[,\t;]/).map((s) => s.trim());
+      return {
+        codigo: parts[0] || '',
+        descripcion: parts[1] || '',
+        piso: parts[2] || EDITOR.piso,
+        numero_lado: parts[3] || '',
+        nivel: parts[4] || '',
+        ubicacion: parts[5] || ''
+      };
+    });
+    google.script.run
+      .withSuccessHandler((res) => {
+        alert(`📥 Se importaron ${res.imported} productos al catálogo.`);
+        document.getElementById('bulkCatalogText').value = '';
+        manualSync();
+      })
+      .importarCatalogoLote(rows);
+  }
+
+  function handleMapImageUpload(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      google.script.run
+        .withSuccessHandler(() => {
+          alert('✅ Plano guardado en Google Drive para ' + pisoLabel(EDITOR.piso));
+          manualSync();
+          setTimeout(renderEditorCanvas, 700);
+        })
+        .subirPlanoPiso(EDITOR.piso, reader.result, file.name, file.type);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function renderEditorCanvas() {
+    if (!APP.state) return;
+    const canvas = document.getElementById('editorCanvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const plano = (APP.state.planos || []).find((p) => p.piso === EDITOR.piso) || { puerta_x: 1000, puerta_y: 1900 };
+    const ests = (APP.state.estanterias || []).filter((e) => e.piso === EDITOR.piso);
+
+    const draw = (img) => {
+      ctx.clearRect(0, 0, 2000, 2000);
+      if (img) {
+        ctx.drawImage(img, 0, 0, 2000, 2000);
+      } else {
+        ctx.fillStyle = '#F4F5F7';
+        ctx.fillRect(0, 0, 2000, 2000);
+        ctx.strokeStyle = '#DFE1E6';
+        ctx.lineWidth = 2;
+        for (let g = 0; g <= 2000; g += 200) {
+          ctx.beginPath(); ctx.moveTo(g, 0); ctx.lineTo(g, 2000); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(0, g); ctx.lineTo(2000, g); ctx.stroke();
+        }
+      }
+
+      ests.forEach((e) => {
+        const isSel = e.estanteria_id === EDITOR.selectedRackId;
+        ctx.fillStyle = isSel ? 'rgba(54, 179, 126, 0.35)' : 'rgba(2, 106, 167, 0.25)';
+        ctx.strokeStyle = isSel ? '#006644' : '#026AA7';
+        ctx.lineWidth = isSel ? 8 : 5;
+        ctx.fillRect(e.x, e.y, e.width, e.height);
+        ctx.strokeRect(e.x, e.y, e.width, e.height);
+
+        ctx.fillStyle = '#091E42';
+        ctx.font = 'bold 30px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(e.etiqueta || e.numero_lado, e.x + e.width / 2, e.y + e.height / 2);
+      });
+
+      if (EDITOR.draftRect) {
+        const d = EDITOR.draftRect;
+        ctx.strokeStyle = '#FF5630';
+        ctx.lineWidth = 6;
+        ctx.setLineDash([16, 10]);
+        ctx.strokeRect(d.x, d.y, d.width, d.height);
+        ctx.setLineDash([]);
+      }
+
+      // Puerta de referencia
+      const px = Number(plano.puerta_x || 1000);
+      const py = Number(plano.puerta_y || 1900);
+      ctx.beginPath();
+      ctx.arc(px, py, 32, 0, Math.PI * 2);
+      ctx.fillStyle = '#D29034';
+      ctx.fill();
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.stroke();
+      ctx.fillStyle = '#091E42';
+      ctx.font = 'bold 26px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('🚪 PUERTA', px, py + 52);
+    };
+
+    if (plano.drive_file_id) {
+      getCachedMapImage(plano.drive_file_id, draw);
+    } else {
+      draw(null);
+    }
+  }
+</script>

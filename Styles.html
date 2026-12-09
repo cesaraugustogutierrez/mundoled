@@ -1,0 +1,449 @@
+<style>
+  :root {
+    --trello-blue: #026AA7;
+    --trello-blue-dark: #005A8E;
+    --trello-bg: #F1F2F4;
+    --trello-col: #EBECF0;
+    --trello-text: #172B4D;
+    --trello-muted: #5E6C84;
+    --card-bg: #FFFFFF;
+    --sotano: #89609E;
+    --piso3: #0079BF;
+    --piso4: #519839;
+    --piso5: #D29034;
+    --sin-ubic: #F2D600;
+    --error-red: #EB5A46;
+    --success: #61BD4F;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, sans-serif;
+    background: var(--trello-bg);
+    color: var(--trello-text);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Topbar estilo Trello */
+  .topbar {
+    background: linear-gradient(90deg, #091E42 0%, var(--trello-blue) 100%);
+    color: #fff;
+    padding: 8px 14px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.18);
+    position: sticky;
+    top: 0;
+    z-index: 50;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 800;
+    font-size: 16px;
+    letter-spacing: 0.4px;
+  }
+  .brand-badge {
+    background: #F2D600;
+    color: #091E42;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 900;
+  }
+  .nav-tabs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .nav-btn {
+    background: rgba(255,255,255,0.16);
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 7px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  .nav-btn:hover { background: rgba(255,255,255,0.28); }
+  .nav-btn.active { background: #fff; color: var(--trello-blue-dark); }
+
+  .role-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .role-select {
+    background: rgba(255,255,255,0.95);
+    color: var(--trello-text);
+    border: none;
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-weight: 600;
+    font-size: 13px;
+  }
+  .sync-pill {
+    font-size: 11px;
+    background: rgba(0,0,0,0.25);
+    padding: 4px 8px;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .sync-dot {
+    width: 8px; height: 8px; border-radius: 50%; background: #61BD4F;
+    display: inline-block;
+  }
+
+  /* Main container */
+  main {
+    flex: 1;
+    padding: 12px;
+    overflow-x: hidden;
+  }
+  .view-section { display: none; }
+  .view-section.active { display: block; }
+
+  /* Board Kanban estilo Trello */
+  .board-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .search-input {
+    padding: 8px 12px;
+    border: 1px solid #DFE1E6;
+    border-radius: 6px;
+    font-size: 13px;
+    min-width: 220px;
+    background: #fff;
+  }
+  .board-columns {
+    display: flex;
+    gap: 12px;
+    overflow-x: auto;
+    padding-bottom: 16px;
+    align-items: flex-start;
+  }
+  .kanban-col {
+    background: var(--trello-col);
+    border-radius: 10px;
+    width: 300px;
+    min-width: 280px;
+    flex-shrink: 0;
+    padding: 10px;
+    max-height: calc(100vh - 170px);
+    display: flex;
+    flex-direction: column;
+  }
+  .kanban-col.col-reabierto {
+    background: #FFEBE6;
+    border: 1px solid #FFBDAD;
+  }
+  .col-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-weight: 700;
+    font-size: 14px;
+    padding: 4px 4px 10px;
+    color: var(--trello-text);
+  }
+  .col-count {
+    background: rgba(9,30,66,0.1);
+    border-radius: 12px;
+    padding: 2px 8px;
+    font-size: 12px;
+  }
+  .col-cards {
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-right: 2px;
+  }
+
+  /* Tarjeta Trello */
+  .t-card {
+    background: var(--card-bg);
+    border-radius: 8px;
+    padding: 10px;
+    box-shadow: 0 1px 2px rgba(9,30,66,0.22);
+    cursor: pointer;
+    border-left: 4px solid transparent;
+    transition: transform 0.1s, box-shadow 0.1s;
+    position: relative;
+  }
+  .t-card:hover {
+    background: #FAFBFC;
+    box-shadow: 0 3px 6px rgba(9,30,66,0.22);
+  }
+  .t-card.has-my-floor { border-left-color: #61BD4F; }
+  .t-card.has-error { border-left-color: var(--error-red); }
+
+  .card-labels {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 6px;
+  }
+  .label-pill {
+    font-size: 10px;
+    font-weight: 700;
+    color: #fff;
+    padding: 2px 7px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .label-pill.done-floor { opacity: 0.45; text-decoration: line-through; }
+  .lbl-SOTANO { background: var(--sotano); }
+  .lbl-PISO_3 { background: var(--piso3); }
+  .lbl-PISO_4 { background: var(--piso4); }
+  .lbl-PISO_5 { background: var(--piso5); }
+  .lbl-SIN { background: var(--sin-ubic); color: #172B4D; }
+  .lbl-ERR { background: var(--error-red); }
+
+  .card-title-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+  .card-num {
+    font-weight: 800;
+    font-size: 14px;
+    color: var(--trello-text);
+  }
+  .card-client {
+    font-size: 12px;
+    color: var(--trello-muted);
+    margin: 3px 0 6px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .progress-wrap {
+    background: #DFE1E6;
+    height: 6px;
+    border-radius: 4px;
+    overflow: hidden;
+    margin-bottom: 6px;
+  }
+  .progress-bar {
+    background: var(--success);
+    height: 100%;
+    transition: width 0.25s;
+  }
+  .card-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--trello-muted);
+  }
+  .batch-check {
+    width: 18px;
+    height: 18px;
+    cursor: pointer;
+    accent-color: var(--trello-blue);
+  }
+
+  /* Barra flotante de ruta agrupada */
+  .batch-bar {
+    position: fixed;
+    bottom: 42px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #091E42;
+    color: #fff;
+    padding: 10px 16px;
+    border-radius: 30px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.35);
+    display: none;
+    align-items: center;
+    gap: 12px;
+    z-index: 90;
+  }
+  .batch-bar.visible { display: flex; }
+
+  /* Botones generales */
+  .btn {
+    border: none;
+    border-radius: 6px;
+    padding: 8px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .btn-primary { background: var(--trello-blue); color: #fff; }
+  .btn-primary:hover { background: var(--trello-blue-dark); }
+  .btn-success { background: var(--piso4); color: #fff; }
+  .btn-warning { background: var(--piso5); color: #fff; }
+  .btn-danger { background: var(--error-red); color: #fff; }
+  .btn-light { background: #DFE1E6; color: var(--trello-text); }
+  .btn-sm { padding: 5px 9px; font-size: 12px; }
+
+  /* Paneles blancos */
+  .panel {
+    background: #fff;
+    border-radius: 10px;
+    padding: 16px;
+    box-shadow: 0 1px 3px rgba(9,30,66,0.16);
+    margin-bottom: 14px;
+  }
+
+  /* Tablas */
+  .table-wrap { overflow-x: auto; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid #EBECF0;
+  }
+  th {
+    background: #F4F5F7;
+    color: var(--trello-muted);
+    font-size: 11px;
+    text-transform: uppercase;
+  }
+  tr.row-my-floor {
+    background: #E3FCEF;
+    font-weight: 600;
+  }
+  tr.row-error {
+    background: #FFEBE6;
+  }
+
+  /* Modales estilo Trello */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(9,30,66,0.65);
+    display: none;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 20px 10px;
+    overflow-y: auto;
+    z-index: 100;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-box {
+    background: #F4F5F7;
+    border-radius: 12px;
+    width: 100%;
+    max-width: 980px;
+    padding: 18px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.35);
+    position: relative;
+  }
+  .modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .modal-close {
+    background: #DFE1E6;
+    border: none;
+    width: 32px; height: 32px;
+    border-radius: 50%;
+    font-size: 18px;
+    cursor: pointer;
+  }
+
+  /* Mapa 2000x2000 responsive container */
+  .map-viewport {
+    position: relative;
+    width: 100%;
+    max-width: 720px;
+    aspect-ratio: 1 / 1;
+    background: #2C3E50;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 2px solid #DFE1E6;
+    touch-action: none;
+    margin: 0 auto;
+  }
+  .map-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  /* KPIs */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .kpi-card {
+    background: #fff;
+    border-radius: 10px;
+    padding: 14px;
+    box-shadow: 0 1px 3px rgba(9,30,66,0.14);
+    border-top: 4px solid var(--trello-blue);
+  }
+  .kpi-val {
+    font-size: 26px;
+    font-weight: 800;
+    margin: 4px 0;
+  }
+  .kpi-label {
+    font-size: 12px;
+    color: var(--trello-muted);
+    font-weight: 600;
+  }
+  .bar-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+    font-size: 12px;
+  }
+  .bar-track {
+    flex: 1;
+    background: #EBECF0;
+    height: 14px;
+    border-radius: 7px;
+    overflow: hidden;
+  }
+  .bar-fill { height: 100%; border-radius: 7px; }
+
+  /* Footer */
+  footer {
+    text-align: center;
+    padding: 10px;
+    font-size: 12px;
+    color: var(--trello-muted);
+    background: #fff;
+    border-top: 1px solid #DFE1E6;
+  }
+
+  @media (max-width: 640px) {
+    .kanban-col { width: 86vw; min-width: 86vw; }
+    .topbar { padding: 8px 10px; }
+  }
+</style>

@@ -1,0 +1,887 @@
+<script>
+  // Configuración de pdf.js
+  if (window.pdfjsLib) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  }
+
+  const APP = {
+    state: null,
+    role: 'ALL',
+    selectedFacturas: new Set(),
+    activeModalFacturaId: null,
+    parsedPdfPayload: null,
+    mapImagesCache: {}, // fileId -> dataUrl
+    pollTimer: null
+  };
+
+  window.addEventListener('DOMContentLoaded', () => {
+    const savedRole = localStorage.getItem('mundoled_role');
+    const urlRole = window.INITIAL_PISO || window.INITIAL_ROL;
+    if (urlRole) {
+      APP.role = urlRole.toUpperCase();
+    } else if (savedRole) {
+      APP.role = savedRole;
+    }
+    const sel = document.getElementById('roleSelect');
+    if (sel) sel.value = APP.role;
+
+    const today = new Date().toISOString().slice(0, 10);
+    document.getElementById('kpiDesde').value = today;
+    document.getElementById('kpiHasta').value = today;
+
+    loadInitial();
+  });
+
+  function loadInitial() {
+    setSyncStatus('Cargando...', '#F2D600');
+    google.script.run
+      .withSuccessHandler((res) => {
+        APP.state = res;
+        setSyncStatus('En vivo', '#61BD4F');
+        renderBoard();
+        if (typeof initEditorAfterState === 'function') initEditorAfterState();
+        startPolling();
+      })
+      .withFailureHandler((err) => {
+        setSyncStatus('Error', '#EB5A46');
+        alert('Error cargando datos: ' + err.message);
+      })
+      .getInitialState();
+  }
+
+  function startPolling() {
+    if (APP.pollTimer) clearInterval(APP.pollTimer);
+    APP.pollTimer = setInterval(manualSync, 8000);
+  }
+
+  function manualSync() {
+    setSyncStatus('Sincronizando...', '#F2D600');
+    google.script.run
+      .withSuccessHandler((res) => {
+        if (!APP.state) APP.state = { config: {} };
+        APP.state.facturas = res.facturas;
+        APP.state.detalles = res.detalles;
+        APP.state.catalogo = res.catalogo;
+        APP.state.planos = res.planos;
+        APP.state.estanterias = res.estanterias;
+        APP.state.ignorados = res.ignorados;
+        setSyncStatus('En vivo', '#61BD4F');
+        renderBoard();
+        if (APP.activeModalFacturaId) {
+          renderCardModalContent(APP.activeModalFacturaId);
+        }
+      })
+      .withFailureHandler(() => {
+        setSyncStatus('Sin conexión', '#EB5A46');
+      })
+      .pollSyncState();
+  }
+
+  function setSyncStatus(text, color) {
+    const t = document.getElementById('syncText');
+    const d = document.getElementById('syncDot');
+    if (t) t.textContent = text;
+    if (d) d.style.background = color;
+  }
+
+  function switchView(viewName) {
+    document.querySelectorAll('.view-section').forEach((el) => el.classList.remove('active'));
+    document.querySelectorAll('.nav-btn').forEach((el) => el.classList.remove('active'));
+    document.getElementById('view-' + viewName).classList.add('active');
+    const btn = document.querySelector('.nav-btn[data-view="' + viewName + '"]');
+    if (btn) btn.classList.add('active');
+
+    if (viewName === 'kpis') loadKPIs();
+    if (viewName === 'editor' && typeof renderEditorCanvas === 'function') renderEditorCanvas();
+  }
+
+  function onRoleChange() {
+    APP.role = document.getElementById('roleSelect').value;
+    localStorage.setItem('mundoled_role', APP.role);
+    clearBatchSelection();
+    renderBoard();
+  }
+
+  function isFloorRole() {
+    return ['SOTANO', 'PISO_3', 'PISO_4', 'PISO_5'].includes(APP.role);
+  }
+
+  /* ================== TABLERO KANBAN ESTILO TRELLO ================== */
+  function renderBoard() {
+    if (!APP.state) return;
+    const boardEl = document.getElementById('kanbanBoard');
+    const query = (document.getElementById('searchBoard').value || '').trim().toLowerCase();
+    const onlyMyFloor = document.getElementById('onlyMyFloorChk').checked;
+
+    const cols = [
+      { id: 'ENVIADO', title: '📥 Enviado' },
+      { id: 'EN_PROCESO', title: '⚡ En proceso' },
+      { id: 'LISTO_DESPACHO', title: '🚚 Listo para despacho' },
+      { id: 'RECIBIDO_PICKING', title: '✅ Recibido en Picking' },
+      { id: 'REABIERTO', title: '⚠️ Reabierto / Novedad', extraClass: 'col-reabierto' }
+    ];
+
+    const detallesByFact = {};
+    (APP.state.detalles || []).forEach((d) => {
+      if (!detallesByFact[d.factura_id]) detallesByFact[d.factura_id] = [];
+      detallesByFact[d.factura_id].push(d);
+    });
+
+    const filteredFacturas = (APP.state.facturas || []).filter((f) => {
+      const items = detallesByFact[f.factura_id] || [];
+      if (onlyMyFloor && isFloorRole()) {
+        if (!items.some((i) => i.piso === APP.role)) return false;
+      }
+      if (!query) return true;
+      const hitFact = String(f.numero_factura).toLowerCase().includes(query) ||
+                      String(f.cliente).toLowerCase().includes(query);
+      const hitItem = items.some((i) =>
+        String(i.codigo).toLowerCase().includes(query) ||
+        String(i.descripcion).toLowerCase().includes(query)
+      );
+      return hitFact || hitItem;
+    });
+
+    boardEl.innerHTML = cols.map((col) => {
+      const cards = filteredFacturas.filter((f) => f.estado === col.id);
+      return `
+        <div class="kanban-col ${col.extraClass || ''}">
+          <div class="col-header">
+            <span>${col.title}</span>
+            <span class="col-count">${cards.length}</span>
+          </div>
+          <div class="col-cards">
+            ${cards.length === 0 ? '<div style="font-size:12px;color:var(--trello-muted);padding:8px;">Sin facturas</div>' : ''}
+            ${cards.map((f) => renderKanbanCard(f, detallesByFact[f.factura_id] || [])).join('')}
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderKanbanCard(f, items) {
+    const total = items.length || Number(f.total_items || 0);
+    const listos = items.filter((i) => i.estado === 'LISTO_DESPACHO' || i.estado === 'RECIBIDO_PICKING').length;
+    const pct = total > 0 ? Math.round((listos / total) * 100) : 0;
+
+    // Agrupar estado por piso para etiquetas Trello
+    const pisosMap = {};
+    let sinUbic = 0;
+    let errores = 0;
+    items.forEach((it) => {
+      if (it.estado === 'REABIERTO') errores++;
+      if (it.estado === 'SIN_UBICACION' || !it.piso) {
+        sinUbic++;
+      } else {
+        if (!pisosMap[it.piso]) pisosMap[it.piso] = { total: 0, listos: 0 };
+        pisosMap[it.piso].total++;
+        if (it.estado === 'LISTO_DESPACHO' || it.estado === 'RECIBIDO_PICKING') {
+          pisosMap[it.piso].listos++;
+        }
+      }
+    });
+
+    const hasMyFloor = isFloorRole() && Boolean(pisosMap[APP.role]);
+    const myFloorPending = hasMyFloor && pisosMap[APP.role].listos < pisosMap[APP.role].total;
+    const checked = APP.selectedFacturas.has(f.factura_id) ? 'checked' : '';
+
+    const labelsHtml = Object.keys(pisosMap).map((pId) => {
+      const info = pisosMap[pId];
+      const done = info.listos === info.total;
+      const shortName = pId === 'SOTANO' ? 'Sótano' : pId.replace('PISO_', 'P');
+      return `<span class="label-pill lbl-${pId} ${done ? 'done-floor' : ''}">${shortName} (${info.listos}/${info.total})</span>`;
+    }).join('') +
+      (sinUbic > 0 ? `<span class="label-pill lbl-SIN">Sin ubic. (${sinUbic})</span>` : '') +
+      (errores > 0 ? `<span class="label-pill lbl-ERR">Novedad (${errores})</span>` : '');
+
+    const hora = f.ts_enviado ? new Date(f.ts_enviado).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }) : '';
+
+    return `
+      <div class="t-card ${hasMyFloor ? 'has-my-floor' : ''} ${f.estado === 'REABIERTO' ? 'has-error' : ''}" onclick="openCardModal('${f.factura_id}')">
+        <div class="card-labels">${labelsHtml}</div>
+        <div class="card-title-row">
+          <span class="card-num">${escapeHtml(f.numero_factura)}</span>
+          ${isFloorRole() && myFloorPending ? `
+            <input type="checkbox" class="batch-check" ${checked}
+              title="Seleccionar para ruta agrupada"
+              onclick="event.stopPropagation(); toggleBatchFactura('${f.factura_id}')">
+          ` : ''}
+        </div>
+        <div class="card-client">${escapeHtml(f.cliente)}</div>
+        <div class="progress-wrap"><div class="progress-bar" style="width:${pct}%"></div></div>
+        <div class="card-meta">
+          <span>📦 ${listos}/${total} ítems</span>
+          <span>🕒 ${hora}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  /* ================== RUTA AGRUPADA (BATCH PICKING) ================== */
+  function toggleBatchFactura(facturaId) {
+    if (APP.selectedFacturas.has(facturaId)) {
+      APP.selectedFacturas.delete(facturaId);
+    } else {
+      APP.selectedFacturas.add(facturaId);
+    }
+    updateBatchBar();
+  }
+
+  function clearBatchSelection() {
+    APP.selectedFacturas.clear();
+    updateBatchBar();
+    renderBoard();
+  }
+
+  function updateBatchBar() {
+    const bar = document.getElementById('batchBar');
+    const txt = document.getElementById('batchCountText');
+    const n = APP.selectedFacturas.size;
+    if (n > 0) {
+      bar.classList.add('visible');
+      txt.textContent = n + (n === 1 ? ' factura seleccionada' : ' facturas seleccionadas');
+    } else {
+      bar.classList.remove('visible');
+    }
+  }
+
+  function openBatchRouteModal() {
+    if (!isFloorRole() || APP.selectedFacturas.size === 0) return;
+    const piso = APP.role;
+    const ids = Array.from(APP.selectedFacturas);
+    const items = (APP.state.detalles || []).filter((d) =>
+      ids.includes(d.factura_id) &&
+      d.piso === piso &&
+      d.estado !== 'LISTO_DESPACHO' &&
+      d.estado !== 'RECIBIDO_PICKING'
+    );
+
+    if (items.length === 0) {
+      alert('No hay ítems pendientes de tu piso en las facturas seleccionadas.');
+      return;
+    }
+
+    // Pasar automáticamente ítems PENDIENTE a EN_PROCESO
+    const toStart = items.filter((i) => i.estado === 'PENDIENTE').map((i) => ({
+      detalleId: i.detalle_id,
+      nuevoEstado: 'EN_PROCESO'
+    }));
+    if (toStart.length > 0) {
+      google.script.run.withSuccessHandler(() => manualSync()).actualizarEstadoItems(toStart);
+    }
+
+    const route = buildFloorRoute(piso, items);
+    document.getElementById('batchModalTitle').textContent = `🗺️ Ruta Agrupada (${ids.length} facturas) — ${pisoLabel(piso)}`;
+    document.getElementById('batchModalSubtitle').textContent = 'Ordenado desde la estantería más lejana regresando hacia la puerta de entrega.';
+
+    // Agrupar por parada (estantería) y luego por código para mostrar total + desglose
+    const stopsHtml = route.stops.map((stop, idx) => {
+      const byCode = {};
+      stop.items.forEach((it) => {
+        if (!byCode[it.codigo]) {
+          byCode[it.codigo] = { codigo: it.codigo, descripcion: it.descripcion, nomenclatura: it.nomenclatura, totalCant: 0, lines: [] };
+        }
+        byCode[it.codigo].totalCant += Number(it.cantidad || 1);
+        byCode[it.codigo].lines.push(it);
+      });
+
+      const codeRows = Object.values(byCode).map((grp) => `
+        <div style="border-top:1px solid #EBECF0; padding:8px 0;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <div>
+              <strong>${escapeHtml(grp.codigo)}</strong> — ${escapeHtml(grp.descripcion)}
+              <div style="font-size:12px; color:var(--trello-blue); font-weight:700;">Ubicación: ${escapeHtml(grp.nomenclatura || 'Sin nomenclatura')}</div>
+            </div>
+            <div style="text-align:right;">
+              <span style="font-size:16px; font-weight:800; background:#E3FCEF; color:#006644; padding:3px 9px; border-radius:6px;">
+                Total: ${grp.totalCant}
+              </span>
+            </div>
+          </div>
+          <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:6px;">
+            ${grp.lines.map((ln) => `
+              <button class="btn btn-light btn-sm" onclick="markItemDoneFromBatch('${ln.detalle_id}', this)">
+                ✅ ${escapeHtml(ln.numero_factura)}: ${ln.cantidad} ${escapeHtml(ln.unidad)}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `).join('');
+
+      return `
+        <div class="panel" style="border-left:4px solid #519839; padding:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong style="font-size:15px;">Parada #${idx + 1}: ${escapeHtml(stop.label)}</strong>
+            <button class="btn btn-success btn-sm" onclick="markStopDoneBatch(${JSON.stringify(stop.items.map((x) => x.detalle_id)).replace(/"/g, '&quot;')})">
+              ✅ Todo en esta parada listo
+            </button>
+          </div>
+          ${codeRows}
+        </div>
+      `;
+    }).join('');
+
+    document.getElementById('batchModalBody').innerHTML = `
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:14px; align-items:start;">
+        <div>
+          <div class="map-viewport">
+            <canvas id="batchMapCanvas" class="map-canvas" width="2000" height="2000"></canvas>
+          </div>
+        </div>
+        <div>
+          ${stopsHtml}
+        </div>
+      </div>
+    `;
+
+    document.getElementById('batchModal').classList.add('open');
+    drawFloorRouteOnCanvas('batchMapCanvas', piso, route);
+  }
+
+  function closeBatchModal() {
+    document.getElementById('batchModal').classList.remove('open');
+  }
+
+  function markItemDoneFromBatch(detalleId, btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ Guardando...';
+    google.script.run
+      .withSuccessHandler(() => {
+        btnEl.className = 'btn btn-success btn-sm';
+        btnEl.textContent = '✔ Listo';
+        manualSync();
+      })
+      .actualizarEstadoItems([{ detalleId: detalleId, nuevoEstado: 'LISTO_DESPACHO' }]);
+  }
+
+  function markStopDoneBatch(detalleIds) {
+    const updates = detalleIds.map((id) => ({ detalleId: id, nuevoEstado: 'LISTO_DESPACHO' }));
+    google.script.run
+      .withSuccessHandler(() => {
+        manualSync();
+        closeBatchModal();
+        clearBatchSelection();
+      })
+      .actualizarEstadoItems(updates);
+  }
+
+  /* ================== MODAL DETALLE DE FACTURA (TRELLO) ================== */
+  function openCardModal(facturaId) {
+    APP.activeModalFacturaId = facturaId;
+    renderCardModalContent(facturaId);
+    document.getElementById('cardModal').classList.add('open');
+  }
+
+  function closeCardModal() {
+    APP.activeModalFacturaId = null;
+    document.getElementById('cardModal').classList.remove('open');
+  }
+
+  function renderCardModalContent(facturaId) {
+    const f = (APP.state.facturas || []).find((x) => x.factura_id === facturaId);
+    if (!f) return;
+    const items = (APP.state.detalles || []).filter((d) => d.factura_id === facturaId);
+
+    document.getElementById('modalTitle').textContent = `Factura ${f.numero_factura} — ${f.estado}`;
+    document.getElementById('modalSubtitle').textContent = `Cliente: ${f.cliente} | Vendedor: ${f.vendedor || 'N/A'} | Ingreso: ${formatDateTime(f.ts_enviado)}`;
+
+    const myFloor = isFloorRole() ? APP.role : null;
+    const myItems = myFloor ? items.filter((i) => i.piso === myFloor) : [];
+
+    // Botones de acción rápida según rol
+    let quickActionsHtml = '';
+    if (myFloor && myItems.some((i) => i.estado === 'PENDIENTE' || i.estado === 'EN_PROCESO' || i.estado === 'REABIERTO')) {
+      const pendingIds = myItems
+        .filter((i) => i.estado !== 'LISTO_DESPACHO' && i.estado !== 'RECIBIDO_PICKING')
+        .map((i) => i.detalle_id);
+      quickActionsHtml += `
+        <button class="btn btn-success btn-sm" onclick="bulkUpdateModalItems(${JSON.stringify(pendingIds).replace(/"/g, '&quot;')}, 'LISTO_DESPACHO')">
+          ✅ Marcar todo mi piso (${pisoLabel(myFloor)}) como Listo para Despacho
+        </button>
+      `;
+    }
+    if (APP.role === 'PICKING' || APP.role === 'ALL') {
+      if (f.estado !== 'RECIBIDO_PICKING') {
+        quickActionsHtml += `
+          <button class="btn btn-primary btn-sm" onclick="marcarFacturaCompletaPicking('${f.factura_id}')">
+            📦 Recibido Completo en Picking (Cerrar)
+          </button>
+        `;
+      }
+    }
+
+    const rowsHtml = items.map((it) => {
+      const isMine = myFloor && it.piso === myFloor;
+      const isErr = it.estado === 'REABIERTO';
+      let actionBtn = '';
+
+      if (it.estado === 'PENDIENTE' || it.estado === 'EN_PROCESO' || it.estado === 'REABIERTO') {
+        actionBtn += `<button class="btn btn-success btn-sm" onclick="updateSingleItem('${it.detalle_id}', 'LISTO_DESPACHO')">✅ Listo</button> `;
+      }
+      if (it.estado === 'LISTO_DESPACHO' && (APP.role === 'PICKING' || APP.role === 'ALL')) {
+        actionBtn += `<button class="btn btn-primary btn-sm" onclick="updateSingleItem('${it.detalle_id}', 'RECIBIDO_PICKING')">📦 Recibido</button> `;
+      }
+      if ((it.estado === 'LISTO_DESPACHO' || it.estado === 'RECIBIDO_PICKING') && (APP.role === 'PICKING' || APP.role === 'ALL')) {
+        actionBtn += `<button class="btn btn-danger btn-sm" onclick="promptReabrirItem('${it.detalle_id}')">↩️ Reabrir</button>`;
+      }
+
+      return `
+        <tr class="${isErr ? 'row-error' : (isMine ? 'row-my-floor' : '')}">
+          <td>${it.linea}</td>
+          <td><code>${escapeHtml(it.codigo)}</code></td>
+          <td>
+            ${escapeHtml(it.descripcion)}
+            ${it.nota_error ? `<div style="color:#BF2600; font-size:11px; font-weight:700;">⚠️ Novedad: ${escapeHtml(it.nota_error)}</div>` : ''}
+          </td>
+          <td><strong>${it.cantidad}</strong> ${escapeHtml(it.unidad)}</td>
+          <td>
+            ${it.piso ? `<span class="label-pill lbl-${it.piso}">${pisoLabel(it.piso)}</span>` : '<span class="label-pill lbl-SIN">Sin ubic.</span>'}
+            <div style="font-size:12px; font-weight:700; margin-top:2px;">${escapeHtml(it.nomenclatura || '')}</div>
+          </td>
+          <td><span style="font-size:11px; font-weight:700;">${it.estado}</span></td>
+          <td style="white-space:nowrap;">${actionBtn}</td>
+        </tr>
+      `;
+    }).join('');
+
+    // Selector de mapa dentro del modal (por defecto el piso actual o el primer piso con ítems)
+    const pisosPresentes = [...new Set(items.map((i) => i.piso).filter(Boolean))];
+    const mapFloor = (myFloor && pisosPresentes.includes(myFloor)) ? myFloor : (pisosPresentes[0] || '');
+
+    document.getElementById('modalBody').innerHTML = `
+      <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+        ${quickActionsHtml}
+      </div>
+      <div class="panel table-wrap" style="padding:10px;">
+        <table>
+          <thead>
+            <tr><th>#</th><th>Código</th><th>Descripción</th><th>Cant</th><th>Piso / Ubic.</th><th>Estado</th><th>Acción</th></tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+      ${mapFloor ? `
+        <div class="panel" style="padding:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+            <strong>🗺️ Ruta de recolección en ${pisoLabel(mapFloor)} (más lejano → puerta)</strong>
+            <select class="role-select" style="border:1px solid #DFE1E6;" onchange="renderModalMapForFloor('${f.factura_id}', this.value)">
+              ${pisosPresentes.map((p) => `<option value="${p}" ${p === mapFloor ? 'selected' : ''}>${pisoLabel(p)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="map-viewport">
+            <canvas id="modalMapCanvas" class="map-canvas" width="2000" height="2000"></canvas>
+          </div>
+        </div>
+      ` : ''}
+    `;
+
+    if (mapFloor) {
+      renderModalMapForFloor(f.factura_id, mapFloor);
+    }
+  }
+
+  function renderModalMapForFloor(facturaId, piso) {
+    const items = (APP.state.detalles || []).filter((d) => d.factura_id === facturaId && d.piso === piso);
+    const route = buildFloorRoute(piso, items);
+    drawFloorRouteOnCanvas('modalMapCanvas', piso, route);
+  }
+
+  function updateSingleItem(detalleId, nuevoEstado) {
+    google.script.run
+      .withSuccessHandler(() => manualSync())
+      .actualizarEstadoItems([{ detalleId: detalleId, nuevoEstado: nuevoEstado }]);
+  }
+
+  function bulkUpdateModalItems(detalleIds, nuevoEstado) {
+    const updates = detalleIds.map((id) => ({ detalleId: id, nuevoEstado: nuevoEstado }));
+    google.script.run
+      .withSuccessHandler(() => manualSync())
+      .actualizarEstadoItems(updates);
+  }
+
+  function promptReabrirItem(detalleId) {
+    const motivo = prompt('Escribe el motivo de la devolución (ej: Trajeron 6500K y debe ser 3000K):');
+    if (motivo === null) return;
+    google.script.run
+      .withSuccessHandler(() => manualSync())
+      .reabrirItemPicking(detalleId, motivo || 'Devuelto desde Picking');
+  }
+
+  function marcarFacturaCompletaPicking(facturaId) {
+    if (!confirm('¿Confirmas que todos los ítems de esta factura llegaron completos a Picking?')) return;
+    google.script.run
+      .withSuccessHandler(() => {
+        manualSync();
+        closeCardModal();
+      })
+      .marcarPedidoCompletoPicking(facturaId);
+  }
+
+  /* ================== ALGORITMO DE RUTA (MÁS LEJANO -> PUERTA) ================== */
+  function buildFloorRoute(piso, items) {
+    const plano = (APP.state.planos || []).find((p) => p.piso === piso) || { puerta_x: 1000, puerta_y: 1900 };
+    const estanterias = (APP.state.estanterias || []).filter((e) => e.piso === piso);
+    const puerta = { x: Number(plano.puerta_x || 1000), y: Number(plano.puerta_y || 1900) };
+
+    const stopsMap = {};
+    items.forEach((it) => {
+      const est = estanterias.find((e) => e.estanteria_id === it.estanteria_id);
+      const key = est ? est.estanteria_id : 'UNMAPPED';
+      if (!stopsMap[key]) {
+        stopsMap[key] = {
+          estanteria_id: key,
+          label: est ? (est.etiqueta || 'Est. ' + est.numero_lado) : 'Sin rectángulo en plano',
+          x: est ? (Number(est.x) + Number(est.width) / 2) : puerta.x,
+          y: est ? (Number(est.y) + Number(est.height) / 2) : puerta.y,
+          rect: est || null,
+          items: []
+        };
+      }
+      stopsMap[key].items.push(it);
+    });
+
+    const unvisited = Object.values(stopsMap);
+    if (unvisited.length <= 1) {
+      return { puerta: puerta, stops: unvisited, estanterias: estanterias, driveFileId: plano.drive_file_id };
+    }
+
+    const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+    // Paso 1: Elegir la estantería MÁS LEJANA de la puerta
+    unvisited.sort((a, b) => dist(b, puerta) - dist(a, puerta));
+    const ordered = [unvisited.shift()];
+
+    // Paso 2: Vecino más cercano regresando hacia la puerta
+    while (unvisited.length > 0) {
+      const curr = ordered[ordered.length - 1];
+      let bestIdx = 0;
+      let bestScore = Infinity;
+      for (let i = 0; i < unvisited.length; i++) {
+        const d = dist(curr, unvisited[i]);
+        if (d < bestScore) {
+          bestScore = d;
+          bestIdx = i;
+        }
+      }
+      ordered.push(unvisited.splice(bestIdx, 1)[0]);
+    }
+
+    return { puerta: puerta, stops: ordered, estanterias: estanterias, driveFileId: plano.drive_file_id };
+  }
+
+  function drawFloorRouteOnCanvas(canvasId, piso, route) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+
+    const drawOverlay = (img) => {
+      ctx.clearRect(0, 0, 2000, 2000);
+      if (img) {
+        ctx.drawImage(img, 0, 0, 2000, 2000);
+      } else {
+        ctx.fillStyle = '#F4F5F7';
+        ctx.fillRect(0, 0, 2000, 2000);
+        ctx.fillStyle = '#5E6C84';
+        ctx.font = 'bold 42px sans-serif';
+        ctx.fillText('Plano de ' + pisoLabel(piso) + ' (sin imagen cargada aún)', 120, 120);
+      }
+
+      // Dibujar rectángulos de estanterías
+      route.estanterias.forEach((e) => {
+        ctx.strokeStyle = 'rgba(2, 106, 167, 0.55)';
+        ctx.lineWidth = 4;
+        ctx.fillStyle = 'rgba(2, 106, 167, 0.08)';
+        ctx.fillRect(e.x, e.y, e.width, e.height);
+        ctx.strokeRect(e.x, e.y, e.width, e.height);
+      });
+
+      // Dibujar línea de ruta (1 -> 2 -> ... -> Puerta)
+      if (route.stops.length > 0) {
+        ctx.beginPath();
+        ctx.strokeStyle = '#00875A';
+        ctx.lineWidth = 10;
+        ctx.setLineDash([22, 14]);
+        ctx.moveTo(route.stops[0].x, route.stops[0].y);
+        for (let i = 1; i < route.stops.length; i++) {
+          ctx.lineTo(route.stops[i].x, route.stops[i].y);
+        }
+        ctx.lineTo(route.puerta.x, route.puerta.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Dibujar Puerta de entrega
+      ctx.beginPath();
+      ctx.arc(route.puerta.x, route.puerta.y, 34, 0, Math.PI * 2);
+      ctx.fillStyle = '#D29034';
+      ctx.fill();
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 28px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('PUERTA', route.puerta.x, route.puerta.y + 52);
+
+      // Dibujar PUNTOS VERDES numerados
+      route.stops.forEach((s, idx) => {
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, 38, 0, Math.PI * 2);
+        ctx.fillStyle = '#36B37E';
+        ctx.fill();
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.stroke();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 34px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(idx + 1), s.x, s.y);
+      });
+    };
+
+    if (!route.driveFileId) {
+      drawOverlay(null);
+      return;
+    }
+
+    getCachedMapImage(route.driveFileId, (img) => drawOverlay(img));
+  }
+
+  function getCachedMapImage(fileId, cb) {
+    if (APP.mapImagesCache[fileId]) {
+      const img = new Image();
+      img.onload = () => cb(img);
+      img.src = APP.mapImagesCache[fileId];
+      return;
+    }
+    google.script.run
+      .withSuccessHandler((res) => {
+        if (res && res.ok && res.dataUrl) {
+          APP.mapImagesCache[fileId] = res.dataUrl;
+          const img = new Image();
+          img.onload = () => cb(img);
+          img.src = res.dataUrl;
+        } else {
+          cb(null);
+        }
+      })
+      .withFailureHandler(() => cb(null))
+      .getPlanoDataUrl(fileId);
+  }
+
+  /* ================== LECTOR DE PDF ORIÓN PLUS ================== */
+  async function handlePdfUpload(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const statusEl = document.getElementById('pdfStatus');
+    statusEl.textContent = '⏳ Leyendo PDF de Orión PLUS...';
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+      let allLines = [];
+
+      for (let p = 1; p <= pdf.numPages; p++) {
+        const page = await pdf.getPage(p);
+        const content = await page.getTextContent();
+        const rows = [];
+        content.items.forEach((it) => {
+          const y = Math.round(it.transform[5] / 3) * 3;
+          const x = it.transform[4];
+          let row = rows.find((r) => Math.abs(r.y - y) <= 3);
+          if (!row) {
+            row = { y: y, items: [] };
+            rows.push(row);
+          }
+          row.items.push({ x: x, str: it.str });
+        });
+        rows.sort((a, b) => b.y - a.y);
+        rows.forEach((r) => {
+          r.items.sort((a, b) => a.x - b.x);
+          const lineText = r.items.map((x) => x.str).join(' ').replace(/\s+/g, ' ').trim();
+          if (lineText) allLines.push(lineText);
+        });
+      }
+
+      const fullText = allLines.join('\n');
+      const numMatch = fullText.match(/No\.\s*([A-Z]{2,6}\d+)/i);
+      const fechaMatch = fullText.match(/(\d{4}-\d{2}-\d{2})/);
+      const clienteMatch = fullText.match(/Cliente:\s*(.+?)(?:\s+Código:|\n|$)/i);
+      const vendedorMatch = fullText.match(/Vendedor:\s*(.+?)(?:\s+Pedido|\n|$)/i);
+
+      const items = [];
+      const itemRegex = /^(\d+)\s+(\d{6,10})\s+(.+?)\s+(UND|CJ|MTR|PAR|ROL|KIT|PZA|SET|GLB|KG|LT)\s+(\d+(?:[.,]\d+)?)\s+\$/i;
+      const stopWordsRegex = /^(Pasados|Impresa|Autorizaci|SUBTOTAL|\*\*\*|CUFE)/i;
+
+      for (let i = 0; i < allLines.length; i++) {
+        const line = allLines[i];
+        const m = line.match(itemRegex);
+        if (m) {
+          items.push({
+            linea: Number(m[1]),
+            codigo: m[2].trim(),
+            descripcion: m[3].trim(),
+            unidad: m[4].trim().toUpperCase(),
+            cantidad: Number(m[5].replace(',', '.'))
+          });
+        } else if (items.length > 0 && !stopWordsRegex.test(line) && !/^\d+\s+\d{6,10}/.test(line)) {
+          // Continuación de descripción multilínea (ej. LSL30300WH CIGLA-DRITE)
+          if (i > 0 && itemRegex.test(allLines[i - 1]) && line.length < 60 && !line.includes('$')) {
+            items[items.length - 1].descripcion += ' ' + line;
+          }
+        }
+      }
+
+      if (items.length === 0) {
+        statusEl.textContent = '❌ No se detectaron líneas de ítems en el PDF. Verifica que sea el PDF digital de Orión PLUS.';
+        return;
+      }
+
+      APP.parsedPdfPayload = {
+        numeroFactura: numMatch ? numMatch[1].toUpperCase() : 'SIN-NUMERO',
+        fechaFactura: fechaMatch ? fechaMatch[1] : new Date().toISOString().slice(0, 10),
+        cliente: clienteMatch ? clienteMatch[1].trim() : 'CLIENTE GENERAL',
+        vendedor: vendedorMatch ? vendedorMatch[1].trim() : '',
+        items: items
+      };
+
+      renderPdfPreview();
+      statusEl.textContent = `✅ PDF leído: ${items.length} líneas detectadas.`;
+    } catch (err) {
+      statusEl.textContent = '❌ Error leyendo PDF: ' + err.message;
+    }
+  }
+
+  function renderPdfPreview() {
+    const p = APP.parsedPdfPayload;
+    if (!p) return;
+    document.getElementById('pdfPreviewPanel').style.display = 'block';
+    document.getElementById('prevFacturaNum').textContent = `Factura ${p.numeroFactura}`;
+    document.getElementById('prevFacturaMeta').textContent = `Cliente: ${p.cliente} | Vendedor: ${p.vendedor} | Fecha: ${p.fechaFactura}`;
+
+    const setIgn = new Set((APP.state.ignorados || []).map((x) => String(x.codigo).padStart(8, '0')));
+    const mapCat = {};
+    (APP.state.catalogo || []).forEach((c) => {
+      mapCat[String(c.codigo).padStart(8, '0')] = c;
+    });
+
+    document.getElementById('pdfPreviewBody').innerHTML = p.items.map((it) => {
+      const cod = String(it.codigo).padStart(8, '0');
+      const ignorado = setIgn.has(cod);
+      const cat = mapCat[cod];
+      return `
+        <tr style="${ignorado ? 'opacity:0.45;' : ''}">
+          <td>${it.linea}</td>
+          <td><code>${escapeHtml(cod)}</code></td>
+          <td>${escapeHtml(it.descripcion)}</td>
+          <td>${escapeHtml(it.unidad)}</td>
+          <td><strong>${it.cantidad}</strong></td>
+          <td>${ignorado ? 'Omitido (No bodega)' : (cat && cat.piso ? `${pisoLabel(cat.piso)} (${escapeHtml(cat.nomenclatura)})` : '⚠️ Sin ubicación aún')}</td>
+          <td>${ignorado ? 'Omitido' : (cat && cat.piso ? '✅ Listo' : '🟡 Sin ubic.')}</td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function confirmarEnviarFactura() {
+    if (!APP.parsedPdfPayload) return;
+    const btn = document.getElementById('btnEnviarFactura');
+    btn.disabled = true;
+    btn.textContent = '⏳ Enviando...';
+    google.script.run
+      .withSuccessHandler((res) => {
+        btn.disabled = false;
+        btn.textContent = '🚀 Enviar a Bodega';
+        document.getElementById('pdfPreviewPanel').style.display = 'none';
+        document.getElementById('pdfFileInput').value = '';
+        document.getElementById('pdfStatus').textContent = `🚀 Factura ${res.numeroFactura} enviada (${res.totalItems} ítems, ${res.omitidos} omitidos).`;
+        APP.parsedPdfPayload = null;
+        manualSync();
+        switchView('board');
+      })
+      .withFailureHandler((err) => {
+        btn.disabled = false;
+        btn.textContent = '🚀 Enviar a Bodega';
+        alert('Error: ' + err.message);
+      })
+      .crearFacturaDesdePDF(APP.parsedPdfPayload);
+  }
+
+  /* ================== DASHBOARD KPIS ================== */
+  function loadKPIs() {
+    const desde = document.getElementById('kpiDesde').value;
+    const hasta = document.getElementById('kpiHasta').value;
+    const el = document.getElementById('kpiContent');
+    el.innerHTML = '<div class="panel">⏳ Calculando indicadores...</div>';
+
+    google.script.run
+      .withSuccessHandler((k) => {
+        const r = k.resumen;
+        el.innerHTML = `
+          <div class="kpi-grid">
+            <div class="kpi-card"><div class="kpi-label">Facturas Ingresadas</div><div class="kpi-val">${r.ingresadas}</div></div>
+            <div class="kpi-card" style="border-top-color:#519839;"><div class="kpi-label">Completadas Sin Error</div><div class="kpi-val">${r.completadasSinError} / ${r.completadas} (${r.porcentajeSinError}%)</div></div>
+            <div class="kpi-card" style="border-top-color:#EB5A46;"><div class="kpi-label">Errores / Devoluciones</div><div class="kpi-val">${r.totalErrores}</div></div>
+            <div class="kpi-card" style="border-top-color:#89609E;"><div class="kpi-label">Tiempo Prom. / Factura</div><div class="kpi-val">${r.tiempoPromedioFacturaMin} min</div></div>
+            <div class="kpi-card" style="border-top-color:#0079BF;"><div class="kpi-label">Tiempo Prom. / Ítem</div><div class="kpi-val">${r.tiempoPromedioItemMin} min</div></div>
+            <div class="kpi-card" style="border-top-color:#D29034;"><div class="kpi-label">Tiempo Patinador (Piso→P1)</div><div class="kpi-val">${r.tiempoPromedioPatinadorMin} min</div></div>
+          </div>
+
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:14px;">
+            <div class="panel">
+              <h3 style="margin-top:0;">🏢 Desempeño por Piso</h3>
+              ${k.pisos.map((p) => {
+                const pct = p.total ? Math.round((p.listos / p.total) * 100) : 0;
+                return `
+                  <div class="bar-row">
+                    <span style="width:110px; font-weight:700;">${p.nombre.split(' ')[0]}</span>
+                    <div class="bar-track"><div class="bar-fill" style="width:${pct}%; background:${p.color};"></div></div>
+                    <span style="width:125px; text-align:right;">${p.listos}/${p.total} (${p.tiempoPromedioMin}m | ${p.errores} err)</span>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+
+            <div class="panel">
+              <h3 style="margin-top:0;">⚠️ Top Motivos de Error</h3>
+              ${k.topMotivosError.length === 0 ? '<p style="color:var(--trello-muted); font-size:13px;">Sin errores registrados en este rango 🎉</p>' :
+                k.topMotivosError.map((m) => `<div style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid #EBECF0; font-size:13px;"><span>${escapeHtml(m.motivo)}</span><strong>${m.cantidad}</strong></div>`).join('')}
+            </div>
+
+            <div class="panel">
+              <h3 style="margin-top:0;">🕒 Facturas por Hora</h3>
+              ${k.cargaPorHora.filter((h) => h.cantidad > 0).length === 0 ? '<p style="color:var(--trello-muted); font-size:13px;">Sin ingresos en este rango.</p>' :
+                k.cargaPorHora.filter((h) => h.cantidad > 0).map((h) => `
+                  <div class="bar-row">
+                    <span style="width:50px;">${h.hora}</span>
+                    <div class="bar-track"><div class="bar-fill" style="width:${Math.min(h.cantidad * 15, 100)}%; background:#0079BF;"></div></div>
+                    <strong>${h.cantidad}</strong>
+                  </div>
+                `).join('')}
+            </div>
+          </div>
+        `;
+      })
+      .obtenerKPIs(desde, hasta);
+  }
+
+  /* ================== UTILIDADES ================== */
+  function pisoLabel(pisoId) {
+    const map = { SOTANO: 'Sótano', PISO_3: 'Piso 3', PISO_4: 'Piso 4', PISO_5: 'Piso 5' };
+    return map[pisoId] || pisoId || 'Sin piso';
+  }
+
+  function formatDateTime(iso) {
+    if (!iso) return '';
+    return new Date(iso).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' });
+  }
+
+  function escapeHtml(str) {
+    return String(str || '').replace(/[&<>"']/g, (m) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[m]));
+  }
+</script>

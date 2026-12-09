@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Mundo LED - Inventario & Picking</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <!-- Barra superior estilo Trello -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">MUNDO LED</span>
+      <span>Control de Picking</span>
+    </div>
+
+    <nav class="nav-tabs">
+      <button class="nav-btn active" data-view="board" onclick="switchView('board')">📋 Tablero</button>
+      <button class="nav-btn" data-view="upload" onclick="switchView('upload')">📄 Cargar Factura PDF</button>
+      <button class="nav-btn" data-view="kpis" onclick="switchView('kpis')">📊 Dashboard KPIs</button>
+      <button class="nav-btn" data-view="editor" onclick="switchView('editor')">🗺️ Planos & Catálogo</button>
+    </nav>
+
+    <div class="role-controls">
+      <select id="roleSelect" class="role-select" onchange="onRoleChange()">
+        <option value="ALL">👁️ Todos / Jefe Almacén</option>
+        <option value="SOTANO">🟣 Sótano (Almacén)</option>
+        <option value="PISO_3">🔵 Piso 3 (Bodega)</option>
+        <option value="PISO_4">🟢 Piso 4 (Bodega)</option>
+        <option value="PISO_5">🟠 Piso 5 (Bodega)</option>
+        <option value="PICKING">📦 Zona Picking (Piso 1)</option>
+      </select>
+      <div class="sync-pill" title="Actualización automática cada 8s">
+        <span class="sync-dot" id="syncDot"></span>
+        <span id="syncText">En vivo</span>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- VISTA 1: TABLERO KANBAN TRELLO -->
+    <section id="view-board" class="view-section active">
+      <div class="board-toolbar">
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <input type="text" id="searchBoard" class="search-input" placeholder="Buscar factura, cliente o código..." oninput="renderBoard()">
+          <label style="font-size:13px; display:flex; align-items:center; gap:5px; cursor:pointer;">
+            <input type="checkbox" id="onlyMyFloorChk" onchange="renderBoard()"> Solo facturas con ítems de mi piso
+          </label>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-light btn-sm" onclick="manualSync()">🔄 Actualizar ahora</button>
+        </div>
+      </div>
+
+      <div class="board-columns" id="kanbanBoard"></div>
+    </section>
+
+    <!-- VISTA 2: CARGAR FACTURA PDF (ORIÓN PLUS) -->
+    <section id="view-upload" class="view-section">
+      <div class="panel">
+        <h2 style="margin-top:0;">📄 Cargar Factura Electrónica (PDF Orión PLUS)</h2>
+        <p style="color:var(--trello-muted); font-size:13px;">
+          Sube el PDF generado por Orión PLUS. El sistema extrae los códigos, omite automáticamente bolsas/impuestos configurados y asigna cada ítem a su piso y estantería.
+        </p>
+        <input type="file" id="pdfFileInput" accept="application/pdf" onchange="handlePdfUpload(event)" style="margin:10px 0;">
+        <div id="pdfStatus" style="font-size:13px; font-weight:600; margin-top:6px;"></div>
+      </div>
+
+      <div id="pdfPreviewPanel" class="panel" style="display:none;">
+        <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:10px;">
+          <div>
+            <h3 style="margin:0;" id="prevFacturaNum">Factura</h3>
+            <div style="font-size:13px; color:var(--trello-muted);" id="prevFacturaMeta"></div>
+          </div>
+          <button class="btn btn-success" id="btnEnviarFactura" onclick="confirmarEnviarFactura()">🚀 Enviar a Bodega</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Código</th>
+                <th>Descripción</th>
+                <th>UND</th>
+                <th>Cant</th>
+                <th>Piso / Ubicación</th>
+                <th>Estado</th>
+              </tr>
+            </thead>
+            <tbody id="pdfPreviewBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- VISTA 3: DASHBOARD DE KPIS -->
+    <section id="view-kpis" class="view-section">
+      <div class="panel" style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between;">
+        <h2 style="margin:0;">📊 Dashboard Operativo & KPIs</h2>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <label style="font-size:12px;">Desde: <input type="date" id="kpiDesde" class="search-input" style="min-width:130px;"></label>
+          <label style="font-size:12px;">Hasta: <input type="date" id="kpiHasta" class="search-input" style="min-width:130px;"></label>
+          <button class="btn btn-primary btn-sm" onclick="loadKPIs()">Consultar</button>
+        </div>
+      </div>
+      <div id="kpiContent"></div>
+    </section>
+
+    <!-- VISTA 4: EDITOR DE PLANOS (2000x2000) Y CATÁLOGO -->
+    <section id="view-editor" class="view-section">
+      <div class="panel">
+        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between;">
+          <h2 style="margin:0;">🗺️ Editor de Planos (2000×2000 px) y Estanterías</h2>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <select id="editorPisoSelect" class="role-select" style="border:1px solid #DFE1E6;" onchange="onEditorPisoChange()">
+              <option value="SOTANO">Sótano (Almacén)</option>
+              <option value="PISO_3">Piso 3 (Bodega)</option>
+              <option value="PISO_4">Piso 4 (Bodega)</option>
+              <option value="PISO_5">Piso 5 (Bodega)</option>
+            </select>
+            <label class="btn btn-primary btn-sm" style="cursor:pointer;">
+              📤 Subir Imagen Plano
+              <input type="file" accept="image/*" style="display:none;" onchange="handleMapImageUpload(event)">
+            </label>
+          </div>
+        </div>
+
+        <div style="display:flex; flex-wrap:wrap; gap:8px; margin:12px 0;">
+          <button class="btn btn-light btn-sm" id="modeSelectBtn" onclick="setEditorMode('SELECT')">👆 Seleccionar</button>
+          <button class="btn btn-primary btn-sm" id="modeRectBtn" onclick="setEditorMode('DRAW_RECT')">▭ Dibujar Estantería</button>
+          <button class="btn btn-warning btn-sm" id="modeDoorBtn" onclick="setEditorMode('SET_DOOR')">🚪 Marcar Puerta / Entrega</button>
+          <span id="editorHint" style="font-size:12px; color:var(--trello-muted); align-self:center;"></span>
+        </div>
+
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:14px; align-items:start;">
+          <div class="map-viewport">
+            <canvas id="editorCanvas" class="map-canvas" width="2000" height="2000"></canvas>
+          </div>
+
+          <div>
+            <div class="panel" style="background:#FAFBFC; margin-bottom:12px;">
+              <h3 style="margin-top:0;">📦 Asignar Ítems a Estantería</h3>
+              <div id="selectedRackInfo" style="font-size:13px; color:var(--trello-muted); margin-bottom:8px;">
+                Selecciona un rectángulo en el mapa o dibuja uno nuevo.
+              </div>
+              <div id="rackForm" style="display:none;">
+                <div style="display:flex; gap:6px; margin-bottom:8px;">
+                  <input type="text" id="rackNumLado" class="search-input" style="min-width:90px; flex:1;" placeholder="N° Estantería / Lado (ej: 04)">
+                  <button class="btn btn-primary btn-sm" onclick="saveSelectedRack()">Guardar Est.</button>
+                  <button class="btn btn-danger btn-sm" onclick="deleteSelectedRack()">🗑️</button>
+                </div>
+                <hr style="border:none; border-top:1px solid #DFE1E6; margin:10px 0;">
+                <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px; margin-bottom:6px;">
+                  <input type="text" id="catCodigo" class="search-input" style="min-width:0;" placeholder="Código (ej: 02220394)">
+                  <input type="text" id="catDesc" class="search-input" style="min-width:0;" placeholder="Descripción">
+                  <input type="text" id="catNivel" class="search-input" style="min-width:0;" placeholder="Nivel letra (ej: B)">
+                  <input type="text" id="catUbic" class="search-input" style="min-width:0;" placeholder="Ubicación N° (ej: 03)">
+                </div>
+                <button class="btn btn-success btn-sm" style="width:100%;" onclick="saveCatalogItemFromEditor()">➕ Guardar Ítem en esta Estantería</button>
+              </div>
+            </div>
+
+            <div class="panel" style="background:#FAFBFC;">
+              <h3 style="margin-top:0;">📋 Importar Catálogo Rápido (CSV / Pegar de Excel)</h3>
+              <p style="font-size:11px; color:var(--trello-muted); margin-top:0;">
+                Columnas: <code>codigo,descripcion,piso,numero_lado,nivel,ubicacion</code> (pisos válidos: SOTANO, PISO_3, PISO_4, PISO_5)
+              </p>
+              <textarea id="bulkCatalogText" rows="4" style="width:100%; border:1px solid #DFE1E6; border-radius:6px; padding:6px; font-size:12px;" placeholder="02220394,BOMBILLO LED 7W GU10 4000K,PISO_4,04,B,03"></textarea>
+              <button class="btn btn-primary btn-sm" style="margin-top:6px;" onclick="importarLoteCatalogo()">📥 Importar Lote</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Barra flotante para Ruta Agrupada (Batch Picking) -->
+  <div id="batchBar" class="batch-bar">
+    <span id="batchCountText" style="font-size:13px; font-weight:700;">0 facturas seleccionadas</span>
+    <button class="btn btn-success btn-sm" onclick="openBatchRouteModal()">🗺️ Iniciar Ruta Agrupada</button>
+    <button class="btn btn-light btn-sm" onclick="clearBatchSelection()">✕</button>
+  </div>
+
+  <!-- MODAL DETALLE DE FACTURA (ESTILO TRELLO) -->
+  <div id="cardModal" class="modal-backdrop" onclick="if(event.target===this) closeCardModal()">
+    <div class="modal-box">
+      <div class="modal-header">
+        <div>
+          <h2 style="margin:0;" id="modalTitle">Factura</h2>
+          <div style="font-size:13px; color:var(--trello-muted);" id="modalSubtitle"></div>
+        </div>
+        <button class="modal-close" onclick="closeCardModal()">×</button>
+      </div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <!-- MODAL RUTA AGRUPADA (BATCH PICKING) -->
+  <div id="batchModal" class="modal-backdrop" onclick="if(event.target===this) closeBatchModal()">
+    <div class="modal-box">
+      <div class="modal-header">
+        <div>
+          <h2 style="margin:0;" id="batchModalTitle">Ruta Agrupada</h2>
+          <div style="font-size:13px; color:var(--trello-muted);" id="batchModalSubtitle"></div>
+        </div>
+        <button class="modal-close" onclick="closeBatchModal()">×</button>
+      </div>
+      <div id="batchModalBody"></div>
+    </div>
+  </div>
+
+  <footer>
+    hecho con ♥ por cesar Gutierrez
+  </footer>
+
+  <script>
+    window.INITIAL_PISO = <?= JSON.stringify(initialPiso || '') ?>;
+    window.INITIAL_ROL = <?= JSON.stringify(initialRol || '') ?>;
+  </script>
+  <?!= include('AppScript'); ?>
+  <?!= include('MapEditorScript'); ?>
+</body>
+</html>

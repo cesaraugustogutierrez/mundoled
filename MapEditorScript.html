@@ -3,18 +3,32 @@
    * Editor visual de Planos 2000x2000 px:
    * - Subir imagen de plano a Drive
    * - Dibujar rectángulos de estanterías
-   * - Marcar punto de Puerta / Entrega
-   * - Asignar ítems (código + nivel letra + ubicación número) a cada rectángulo
+   * - Dividir en niveles (abajo->arriba A..Z) y columnas (der->izq 1..100)
+   * - Subdividir casillas (ej: 3-A2 -> 3-A2-B3) y asignar múltiples códigos por casilla
    */
   const EDITOR = {
     piso: 'SOTANO',
     mode: 'SELECT', // SELECT | DRAW_RECT | SET_DOOR
     selectedRackId: null,
+    selectedCellNom: null,
     isDrawing: false,
     startX: 0,
     startY: 0,
     draftRect: null
   };
+
+  function numToLetters(idxZeroBased) {
+    // 0 -> A, 1 -> B ... 25 -> Z
+    return String.fromCharCode(65 + Math.min(25, Math.max(0, idxZeroBased)));
+  }
+
+  function parseSubdivisiones(rack) {
+    try {
+      return rack && rack.subdivisiones_json ? JSON.parse(rack.subdivisiones_json) : {};
+    } catch (e) {
+      return {};
+    }
+  }
 
   function initEditorAfterState() {
     const canvas = document.getElementById('editorCanvas');
@@ -50,7 +64,6 @@
         return;
       }
 
-      // Modo SELECT: buscar rectángulo tocado
       const ests = (APP.state.estanterias || []).filter((r) => r.piso === EDITOR.piso);
       const hit = ests.find((r) => pt.x >= r.x && pt.x <= r.x + r.width && pt.y >= r.y && pt.y <= r.y + r.height);
       selectRack(hit ? hit.estanteria_id : null);
@@ -74,14 +87,16 @@
       const d = EDITOR.draftRect;
       EDITOR.draftRect = null;
       if (d && d.width > 25 && d.height > 25) {
-        const num = prompt('Número o lado de esta estantería (ej: 04 o 04-A):');
+        const num = prompt('Número de esta estantería (ej: 3):');
         if (num) {
+          const orient = d.width >= d.height ? 'H' : 'V';
           google.script.run
             .withSuccessHandler((res) => {
               EDITOR.selectedRackId = res.estanteria_id;
+              EDITOR.selectedCellNom = null;
               setEditorMode('SELECT');
               manualSync();
-              setTimeout(renderEditorCanvas, 600);
+              setTimeout(() => selectRack(res.estanteria_id), 700);
             })
             .guardarEstanteria({
               piso: EDITOR.piso,
@@ -90,7 +105,11 @@
               x: d.x,
               y: d.y,
               width: d.width,
-              height: d.height
+              height: d.height,
+              filas: 1,
+              columnas: 1,
+              orientacion: orient,
+              subdivisiones_json: '{}'
             });
         }
       }
@@ -104,6 +123,7 @@
   function onEditorPisoChange() {
     EDITOR.piso = document.getElementById('editorPisoSelect').value;
     EDITOR.selectedRackId = null;
+    EDITOR.selectedCellNom = null;
     selectRack(null);
     renderEditorCanvas();
   }
@@ -111,13 +131,14 @@
   function setEditorMode(mode) {
     EDITOR.mode = mode;
     const hint = document.getElementById('editorHint');
-    if (mode === 'SELECT') hint.textContent = 'Haz clic en un rectángulo para editarlo o asignarle códigos.';
+    if (mode === 'SELECT') hint.textContent = 'Haz clic en un rectángulo para dividirlo y asignar códigos.';
     if (mode === 'DRAW_RECT') hint.textContent = 'Arrastra sobre el plano para dibujar una estantería.';
     if (mode === 'SET_DOOR') hint.textContent = 'Haz clic donde queda la puerta / zona de entrega del piso.';
   }
 
   function selectRack(estanteriaId) {
     EDITOR.selectedRackId = estanteriaId;
+    EDITOR.selectedCellNom = null;
     const infoEl = document.getElementById('selectedRackInfo');
     const formEl = document.getElementById('rackForm');
     if (!estanteriaId) {
@@ -131,7 +152,13 @@
     if (!rack) return;
     infoEl.innerHTML = `<strong>Seleccionada:</strong> ${escapeHtml(rack.etiqueta)} (${rack.width}×${rack.height} px)`;
     document.getElementById('rackNumLado').value = rack.numero_lado || '';
+    document.getElementById('rackFilas').value = Number(rack.filas || 1);
+    document.getElementById('rackCols').value = Number(rack.columnas || 1);
+    document.getElementById('rackOrient').value = rack.orientacion || (rack.width >= rack.height ? 'H' : 'V');
     formEl.style.display = 'block';
+    document.getElementById('selectedCellPanel').style.display = 'none';
+
+    renderRackCellsGrid(rack);
     renderEditorCanvas();
   }
 
@@ -140,7 +167,10 @@
     if (!rack) return;
     const num = document.getElementById('rackNumLado').value.trim();
     google.script.run
-      .withSuccessHandler(() => manualSync())
+      .withSuccessHandler(() => {
+        manualSync();
+        setTimeout(() => selectRack(rack.estanteria_id), 600);
+      })
       .guardarEstanteria({
         estanteria_id: rack.estanteria_id,
         piso: rack.piso,
@@ -153,6 +183,237 @@
       });
   }
 
+  function applyRackDivision() {
+    const rack = (APP.state.estanterias || []).find((r) => r.estanteria_id === EDITOR.selectedRackId);
+    if (!rack) return;
+    const filas = Math.max(1, Math.min(26, Number(document.getElementById('rackFilas').value || 1)));
+    const cols = Math.max(1, Math.min(100, Number(document.getElementById('rackCols').value || 1)));
+    const orient = document.getElementById('rackOrient').value || 'H';
+
+    google.script.run
+      .withSuccessHandler(() => {
+        rack.filas = filas;
+        rack.columnas = cols;
+        rack.orientacion = orient;
+        renderRackCellsGrid(rack);
+        renderEditorCanvas();
+        manualSync();
+      })
+      .guardarEstructuraEstanteria(rack.estanteria_id, filas, cols, orient, rack.subdivisiones_json || '{}');
+  }
+
+  function renderRackCellsGrid(rack) {
+    const container = document.getElementById('rackCellsContainer');
+    const filas = Math.max(1, Number(rack.filas || 1));
+    const cols = Math.max(1, Number(rack.columnas || 1));
+    const numEst = String(rack.numero_lado || '').trim();
+    const subs = parseSubdivisiones(rack);
+
+    // Contar códigos por nomenclatura
+    const countByNom = {};
+    (APP.state.catalogo || []).forEach((c) => {
+      if (c.estanteria_id === rack.estanteria_id && c.nomenclatura) {
+        const k = String(c.nomenclatura).toUpperCase();
+        countByNom[k] = (countByNom[k] || 0) + 1;
+      }
+    });
+
+    // Filas de abajo (A=0) hacia arriba (Z), mostradas arriba->abajo en pantalla para que A quede abajo
+    // Columnas de derecha (1) hacia izquierda (cols), mostradas izq->der como cols..1 para que 1 quede a la derecha
+    let html = `<div style="font-size:12px; font-weight:700; margin-bottom:4px;">Casillas de Est. ${escapeHtml(numEst)} (toca una casilla para asignar ítems o subdividir):</div>`;
+    html += `<div style="overflow-x:auto;"><div style="display:grid; grid-template-columns: repeat(${cols}, minmax(64px, 1fr)); gap:4px;">`;
+
+    for (let f = filas - 1; f >= 0; f--) {
+      const letra = numToLetters(f);
+      for (let c = cols; c >= 1; c--) {
+        const nom = `${numEst}-${letra}${c}`.toUpperCase();
+        const sub = subs[nom];
+        const totalDirect = countByNom[nom] || 0;
+        const totalSub = sub ? Object.keys(countByNom).filter((k) => k.startsWith(nom + '-')).reduce((a, k) => a + countByNom[k], 0) : 0;
+        const totalItems = totalDirect + totalSub;
+        const isSel = EDITOR.selectedCellNom && (EDITOR.selectedCellNom === nom || EDITOR.selectedCellNom.startsWith(nom + '-'));
+
+        html += `
+          <button type="button" onclick="openCellPanel('${nom}')"
+            style="padding:6px 4px; border-radius:6px; border:2px solid ${isSel ? '#0079BF' : '#DFE1E6'};
+                   background:${sub ? '#EAE6FF' : (totalItems > 0 ? '#E3FCEF' : '#fff')};
+                   cursor:pointer; font-size:11px; text-align:center;">
+            <div style="font-weight:800;">${escapeHtml(nom)}</div>
+            <div style="font-size:10px; color:#5E6C84;">${sub ? '⊞ ' + sub.filas + '×' + sub.cols : (totalItems > 0 ? totalItems + ' ítems' : 'Vacía')}</div>
+          </button>
+        `;
+      }
+    }
+    html += `</div></div>`;
+    container.innerHTML = html;
+  }
+
+  function openCellPanel(baseNom, subNomOpt) {
+    const rack = (APP.state.estanterias || []).find((r) => r.estanteria_id === EDITOR.selectedRackId);
+    if (!rack) return;
+    const subs = parseSubdivisiones(rack);
+    const sub = subs[baseNom];
+    const targetNom = subNomOpt || (sub ? `${baseNom}-A1` : baseNom);
+    EDITOR.selectedCellNom = targetNom;
+    renderRackCellsGrid(rack);
+
+    const panel = document.getElementById('selectedCellPanel');
+    panel.style.display = 'block';
+
+    // Códigos asignados a la casilla base (por si se subdividió y hay que migrarlos)
+    const itemsEnBase = (APP.state.catalogo || []).filter((c) =>
+      c.estanteria_id === rack.estanteria_id && String(c.nomenclatura).toUpperCase() === baseNom
+    );
+    const itemsEnTarget = (APP.state.catalogo || []).filter((c) =>
+      c.estanteria_id === rack.estanteria_id && String(c.nomenclatura).toUpperCase() === targetNom
+    );
+
+    let subGridHtml = '';
+    if (sub) {
+      subGridHtml += `<div style="margin:8px 0; padding:8px; background:#F4F5F7; border-radius:6px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <strong style="font-size:12px;">⊞ Sub-casillas de ${escapeHtml(baseNom)}</strong>
+          <button class="btn btn-light btn-sm" onclick="removeCellSubdivision('${baseNom}')">Quitar subdivisión</button>
+        </div>
+        <div style="display:grid; grid-template-columns: repeat(${sub.cols}, minmax(60px, 1fr)); gap:4px;">`;
+
+      for (let f = sub.filas - 1; f >= 0; f--) {
+        const l = numToLetters(f);
+        for (let c = sub.cols; c >= 1; c--) {
+          const sn = `${baseNom}-${l}${c}`.toUpperCase();
+          const cnt = (APP.state.catalogo || []).filter((x) => String(x.nomenclatura).toUpperCase() === sn).length;
+          subGridHtml += `
+            <button type="button" onclick="openCellPanel('${baseNom}', '${sn}')"
+              style="padding:5px 3px; border-radius:5px; border:2px solid ${targetNom === sn ? '#0079BF' : '#DFE1E6'};
+                     background:${cnt > 0 ? '#E3FCEF' : '#fff'}; font-size:10px; cursor:pointer;">
+              <strong>${escapeHtml(sn)}</strong><br>${cnt} ítems
+            </button>`;
+        }
+      }
+      subGridHtml += `</div></div>`;
+
+      if (itemsEnBase.length > 0) {
+        subGridHtml += `
+          <div style="background:#FFF0B3; padding:8px; border-radius:6px; font-size:12px; margin-bottom:8px;">
+            ⚠️ Había <strong>${itemsEnBase.length} código(s)</strong> en <strong>${escapeHtml(baseNom)}</strong> antes de subdividir:
+            ${itemsEnBase.map((x) => `<code>${escapeHtml(x.codigo)}</code>`).join(', ')}
+            <div style="margin-top:6px;">
+              <button class="btn btn-warning btn-sm" onclick="migrarCodigosASubcasilla('${baseNom}', '${targetNom}')">
+                Moverlos a ${escapeHtml(targetNom)}
+              </button>
+            </div>
+          </div>`;
+      }
+    }
+
+    const itemsListHtml = itemsEnTarget.length === 0
+      ? `<div style="font-size:12px; color:var(--trello-muted);">Sin códigos asignados en ${escapeHtml(targetNom)}.</div>`
+      : itemsEnTarget.map((it) => `
+          <div style="display:flex; justify-content:space-between; align-items:center; padding:4px 0; border-bottom:1px solid #EBECF0; font-size:12px;">
+            <span><code>${escapeHtml(it.codigo)}</code> ${escapeHtml(it.descripcion || '')}</span>
+            <button class="btn btn-light btn-sm" onclick="removeCatalogCode('${it.codigo}', '${baseNom}', '${targetNom}')">✕</button>
+          </div>
+        `).join('');
+
+    panel.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+        <strong style="font-size:14px; color:var(--trello-blue);">📍 Casilla: ${escapeHtml(targetNom)}</strong>
+        ${!sub ? `<button class="btn btn-light btn-sm" onclick="subdivideCellPrompt('${baseNom}')">⊞ Subdividir ${escapeHtml(baseNom)}</button>` : ''}
+      </div>
+      ${subGridHtml}
+      <div style="margin-top:8px;">
+        <div style="font-size:12px; font-weight:700; margin-bottom:4px;">Ítems en ${escapeHtml(targetNom)}:</div>
+        ${itemsListHtml}
+      </div>
+      <div style="margin-top:8px; display:flex; flex-direction:column; gap:6px;">
+        <input type="text" id="cellCodigosInput" class="search-input" style="min-width:0; width:100%;" placeholder="Códigos separados por coma (ej: 0125458, 02145525)">
+        <input type="text" id="cellDescInput" class="search-input" style="min-width:0; width:100%;" placeholder="Descripción (opcional si es 1 código)">
+        <button class="btn btn-success btn-sm" onclick="assignCodesToSelectedCell('${baseNom}', '${targetNom}')">
+          ➕ Asignar código(s) a ${escapeHtml(targetNom)}
+        </button>
+      </div>
+    `;
+  }
+
+  function subdivideCellPrompt(baseNom) {
+    const rack = (APP.state.estanterias || []).find((r) => r.estanteria_id === EDITOR.selectedRackId);
+    if (!rack) return;
+    const fStr = prompt(`Subdividir ${baseNom} — ¿Cuántas filas (A→Z abajo-arriba)?`, '2');
+    if (!fStr) return;
+    const cStr = prompt(`Subdividir ${baseNom} — ¿Cuántas columnas (1→100 der-izq)?`, '3');
+    if (!cStr) return;
+
+    const subs = parseSubdivisiones(rack);
+    subs[baseNom] = {
+      filas: Math.max(1, Math.min(26, Number(fStr))),
+      cols: Math.max(1, Math.min(100, Number(cStr)))
+    };
+    const jsonStr = JSON.stringify(subs);
+    google.script.run
+      .withSuccessHandler(() => {
+        rack.subdivisiones_json = jsonStr;
+        openCellPanel(baseNom, `${baseNom}-A1`);
+        manualSync();
+      })
+      .guardarEstructuraEstanteria(rack.estanteria_id, rack.filas || 1, rack.columnas || 1, rack.orientacion || 'H', jsonStr);
+  }
+
+  function removeCellSubdivision(baseNom) {
+    const rack = (APP.state.estanterias || []).find((r) => r.estanteria_id === EDITOR.selectedRackId);
+    if (!rack) return;
+    const subs = parseSubdivisiones(rack);
+    delete subs[baseNom];
+    const jsonStr = JSON.stringify(subs);
+    google.script.run
+      .withSuccessHandler(() => {
+        rack.subdivisiones_json = jsonStr;
+        openCellPanel(baseNom);
+        manualSync();
+      })
+      .guardarEstructuraEstanteria(rack.estanteria_id, rack.filas || 1, rack.columnas || 1, rack.orientacion || 'H', jsonStr);
+  }
+
+  function migrarCodigosASubcasilla(baseNom, targetNom) {
+    const rack = (APP.state.estanterias || []).find((r) => r.estanteria_id === EDITOR.selectedRackId);
+    if (!rack) return;
+    const itemsEnBase = (APP.state.catalogo || []).filter((c) =>
+      c.estanteria_id === rack.estanteria_id && String(c.nomenclatura).toUpperCase() === baseNom
+    );
+    google.script.run
+      .withSuccessHandler(() => {
+        manualSync();
+        setTimeout(() => openCellPanel(baseNom, targetNom), 700);
+      })
+      .asignarCodigosACasilla(EDITOR.piso, rack.estanteria_id, targetNom, itemsEnBase);
+  }
+
+  function assignCodesToSelectedCell(baseNom, targetNom) {
+    const rack = (APP.state.estanterias || []).find((r) => r.estanteria_id === EDITOR.selectedRackId);
+    if (!rack) return;
+    const raw = document.getElementById('cellCodigosInput').value.trim();
+    const desc = document.getElementById('cellDescInput').value.trim();
+    if (!raw) {
+      alert('Ingresa al menos un código.');
+      return;
+    }
+    const codigos = raw.split(/[\s,;]+/).filter(Boolean).map((c) => ({ codigo: c, descripcion: desc }));
+    google.script.run
+      .withSuccessHandler(() => {
+        manualSync();
+        setTimeout(() => openCellPanel(baseNom, targetNom), 700);
+      })
+      .asignarCodigosACasilla(EDITOR.piso, rack.estanteria_id, targetNom, codigos);
+  }
+
+  function removeCatalogCode(codigo, baseNom, targetNom) {
+    google.script.run
+      .withSuccessHandler(() => {
+        manualSync();
+        setTimeout(() => openCellPanel(baseNom, targetNom), 700);
+      })
+      .eliminarCodigoCatalogo(codigo);
+  }
+
   function deleteSelectedRack() {
     if (!EDITOR.selectedRackId || !confirm('¿Eliminar esta estantería del plano?')) return;
     google.script.run
@@ -161,32 +422,6 @@
         manualSync();
       })
       .eliminarEstanteria(EDITOR.selectedRackId);
-  }
-
-  function saveCatalogItemFromEditor() {
-    if (!EDITOR.selectedRackId) return;
-    const payload = {
-      codigo: document.getElementById('catCodigo').value.trim(),
-      descripcion: document.getElementById('catDesc').value.trim(),
-      piso: EDITOR.piso,
-      estanteria_id: EDITOR.selectedRackId,
-      nivel: document.getElementById('catNivel').value.trim(),
-      ubicacion: document.getElementById('catUbic').value.trim()
-    };
-    if (!payload.codigo) {
-      alert('Ingresa el código del ítem.');
-      return;
-    }
-    google.script.run
-      .withSuccessHandler((res) => {
-        alert(`✅ Guardado ${res.codigo} en ${res.nomenclatura}`);
-        document.getElementById('catCodigo').value = '';
-        document.getElementById('catDesc').value = '';
-        document.getElementById('catNivel').value = '';
-        document.getElementById('catUbic').value = '';
-        manualSync();
-      })
-      .guardarProductoCatalogo(payload);
   }
 
   function importarLoteCatalogo() {
@@ -259,6 +494,40 @@
         ctx.lineWidth = isSel ? 8 : 5;
         ctx.fillRect(e.x, e.y, e.width, e.height);
         ctx.strokeRect(e.x, e.y, e.width, e.height);
+
+        // Dibujar divisiones de columnas (1..N de derecha a izquierda o abajo a arriba)
+        const cols = Math.max(1, Number(e.columnas || 1));
+        const orient = e.orientacion || (e.width >= e.height ? 'H' : 'V');
+        if (cols > 1) {
+          ctx.strokeStyle = 'rgba(9, 30, 66, 0.5)';
+          ctx.lineWidth = 2;
+          ctx.fillStyle = '#091E42';
+          ctx.font = 'bold 22px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+
+          for (let c = 1; c <= cols; c++) {
+            if (orient === 'H') {
+              // Derecha a izquierda: columna 1 a la derecha
+              const colW = e.width / cols;
+              const cx = e.x + e.width - (c - 0.5) * colW;
+              if (c < cols) {
+                const lineX = e.x + e.width - c * colW;
+                ctx.beginPath(); ctx.moveTo(lineX, e.y); ctx.lineTo(lineX, e.y + e.height); ctx.stroke();
+              }
+              ctx.fillText(String(c), cx, e.y + e.height - 18);
+            } else {
+              // Vertical: columna 1 abajo
+              const colH = e.height / cols;
+              const cy = e.y + e.height - (c - 0.5) * colH;
+              if (c < cols) {
+                const lineY = e.y + e.height - c * colH;
+                ctx.beginPath(); ctx.moveTo(e.x, lineY); ctx.lineTo(e.x + e.width, lineY); ctx.stroke();
+              }
+              ctx.fillText(String(c), e.x + 20, cy);
+            }
+          }
+        }
 
         ctx.fillStyle = '#091E42';
         ctx.font = 'bold 30px sans-serif';

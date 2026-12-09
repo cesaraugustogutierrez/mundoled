@@ -518,6 +518,40 @@
   }
 
   /* ================== ALGORITMO DE RUTA (MÁS LEJANO -> PUERTA) ================== */
+  function parseColumnaFromNom(nomenclatura) {
+    const parts = String(nomenclatura || '').trim().toUpperCase().split('-');
+    if (parts.length >= 2) {
+      const m = parts[1].match(/^[A-Z]+(\d+)$/);
+      if (m) return Number(m[1]);
+    }
+    return 0;
+  }
+
+  function getStopCoordsInRack(est, colNum) {
+    if (!est) return { x: 1000, y: 1900 };
+    const cols = Math.max(1, Number(est.columnas || 1));
+    const orient = est.orientacion || (est.width >= est.height ? 'H' : 'V');
+    if (cols > 1 && colNum >= 1 && colNum <= cols) {
+      if (orient === 'H') {
+        const colW = Number(est.width) / cols;
+        return {
+          x: Number(est.x) + Number(est.width) - (colNum - 0.5) * colW,
+          y: Number(est.y) + Number(est.height) / 2
+        };
+      } else {
+        const colH = Number(est.height) / cols;
+        return {
+          x: Number(est.x) + Number(est.width) / 2,
+          y: Number(est.y) + Number(est.height) - (colNum - 0.5) * colH
+        };
+      }
+    }
+    return {
+      x: Number(est.x) + Number(est.width) / 2,
+      y: Number(est.y) + Number(est.height) / 2
+    };
+  }
+
   function buildFloorRoute(piso, items) {
     const plano = (APP.state.planos || []).find((p) => p.piso === piso) || { puerta_x: 1000, puerta_y: 1900 };
     const estanterias = (APP.state.estanterias || []).filter((e) => e.piso === piso);
@@ -526,13 +560,16 @@
     const stopsMap = {};
     items.forEach((it) => {
       const est = estanterias.find((e) => e.estanteria_id === it.estanteria_id);
-      const key = est ? est.estanteria_id : 'UNMAPPED';
+      const colNum = parseColumnaFromNom(it.nomenclatura);
+      const key = est ? (est.estanteria_id + '_C' + colNum) : 'UNMAPPED';
       if (!stopsMap[key]) {
+        const pt = est ? getStopCoordsInRack(est, colNum) : puerta;
+        const baseLabel = est ? (est.etiqueta || 'Est. ' + est.numero_lado) : 'Sin rectángulo en plano';
         stopsMap[key] = {
-          estanteria_id: key,
-          label: est ? (est.etiqueta || 'Est. ' + est.numero_lado) : 'Sin rectángulo en plano',
-          x: est ? (Number(est.x) + Number(est.width) / 2) : puerta.x,
-          y: est ? (Number(est.y) + Number(est.height) / 2) : puerta.y,
+          estanteria_id: est ? est.estanteria_id : 'UNMAPPED',
+          label: (est && colNum > 0 && Number(est.columnas || 1) > 1) ? `${baseLabel} (Col. ${colNum})` : baseLabel,
+          x: pt.x,
+          y: pt.y,
           rect: est || null,
           items: []
         };
@@ -586,13 +623,29 @@
         ctx.fillText('Plano de ' + pisoLabel(piso) + ' (sin imagen cargada aún)', 120, 120);
       }
 
-      // Dibujar rectángulos de estanterías
+      // Dibujar rectángulos de estanterías y sus columnas (1..N der->izq)
       route.estanterias.forEach((e) => {
         ctx.strokeStyle = 'rgba(2, 106, 167, 0.55)';
         ctx.lineWidth = 4;
         ctx.fillStyle = 'rgba(2, 106, 167, 0.08)';
         ctx.fillRect(e.x, e.y, e.width, e.height);
         ctx.strokeRect(e.x, e.y, e.width, e.height);
+
+        const cols = Math.max(1, Number(e.columnas || 1));
+        const orient = e.orientacion || (e.width >= e.height ? 'H' : 'V');
+        if (cols > 1) {
+          ctx.strokeStyle = 'rgba(9, 30, 66, 0.35)';
+          ctx.lineWidth = 2;
+          for (let c = 1; c < cols; c++) {
+            if (orient === 'H') {
+              const lineX = Number(e.x) + Number(e.width) - c * (Number(e.width) / cols);
+              ctx.beginPath(); ctx.moveTo(lineX, e.y); ctx.lineTo(lineX, Number(e.y) + Number(e.height)); ctx.stroke();
+            } else {
+              const lineY = Number(e.y) + Number(e.height) - c * (Number(e.height) / cols);
+              ctx.beginPath(); ctx.moveTo(e.x, lineY); ctx.lineTo(Number(e.x) + Number(e.width), lineY); ctx.stroke();
+            }
+          }
+        }
       });
 
       // Dibujar línea de ruta (1 -> 2 -> ... -> Puerta)

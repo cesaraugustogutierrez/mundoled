@@ -71,7 +71,8 @@ function ensureSheetsSetup() {
       'piso', 'nombre_piso', 'drive_file_id', 'puerta_x', 'puerta_y', 'actualizado_en'
     ],
     [APP_CONFIG.SHEETS.ESTANTERIAS]: [
-      'estanteria_id', 'piso', 'numero_lado', 'etiqueta', 'x', 'y', 'width', 'height'
+      'estanteria_id', 'piso', 'numero_lado', 'etiqueta', 'x', 'y', 'width', 'height',
+      'filas', 'columnas', 'orientacion', 'subdivisiones_json'
     ],
     [APP_CONFIG.SHEETS.IGNORADOS]: [
       'codigo', 'descripcion', 'motivo'
@@ -92,6 +93,17 @@ function ensureSheetsSetup() {
       sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
       sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#0079BF').setFontColor('#FFFFFF');
       sheet.setFrozenRows(1);
+    } else {
+      // Asegurar columnas nuevas si la hoja ya existía
+      const expected = schema[sheetName];
+      const existing = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+      expected.forEach((colName) => {
+        if (!existing.includes(colName)) {
+          const nextCol = sheet.getLastColumn() + 1;
+          sheet.getRange(1, nextCol).setValue(colName).setFontWeight('bold').setBackground('#0079BF').setFontColor('#FFFFFF');
+          existing.push(colName);
+        }
+      });
     }
   });
 

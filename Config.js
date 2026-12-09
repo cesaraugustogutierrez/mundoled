@@ -72,7 +72,7 @@ function ensureSheetsSetup() {
     ],
     [APP_CONFIG.SHEETS.ESTANTERIAS]: [
       'estanteria_id', 'piso', 'numero_lado', 'etiqueta', 'x', 'y', 'width', 'height',
-      'filas', 'columnas', 'orientacion', 'subdivisiones_json'
+      'filas', 'columnas', 'orientacion', 'subdivisiones_json', 'frente_deg'
     ],
     [APP_CONFIG.SHEETS.IGNORADOS]: [
       'codigo', 'descripcion', 'motivo'

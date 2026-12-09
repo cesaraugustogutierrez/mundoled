@@ -93,46 +93,192 @@ function guardarEstanteria(est) {
   const estId = est.estanteria_id || Utilities.getUuid();
   let existingRow = null;
   let existingRowNum = -1;
+  let maxNumEnPiso = 0;
+
   for (let r = 1; r < data.length; r++) {
+    if (data[r][idx.piso] === est.piso) {
+      const n = parseInt(data[r][idx.numero_lado], 10);
+      if (!isNaN(n) && n > maxNumEnPiso) maxNumEnPiso = n;
+    }
     if (data[r][idx.estanteria_id] === estId) {
       existingRow = data[r];
       existingRowNum = r + 1;
-      break;
     }
   }
 
-  const w = Math.round(Number(est.width || 80));
-  const h = Math.round(Number(est.height || 40));
-  const defaultOrient = w >= h ? 'H' : 'V';
+  let numLado = String(est.numero_lado !== undefined ? est.numero_lado : (existingRow ? existingRow[idx.numero_lado] : '')).trim();
+  if (!numLado) {
+    numLado = String(maxNumEnPiso + 1);
+  }
+
+  const w = Math.round(Number(est.width || (existingRow ? existingRow[idx.width] : 80)));
+  const h = Math.round(Number(est.height || (existingRow ? existingRow[idx.height] : 40)));
+  const defaultFrente = w >= h ? 0 : 90;
+  const frenteDeg = est.frente_deg !== undefined
+    ? Number(est.frente_deg)
+    : (existingRow && existingRow[idx.frente_deg] !== '' && existingRow[idx.frente_deg] !== undefined
+      ? Number(existingRow[idx.frente_deg])
+      : defaultFrente);
+  const defaultOrient = (frenteDeg === 90 || frenteDeg === 270) ? 'V' : 'H';
 
   const rowValues = [
     estId,
     est.piso,
-    String(est.numero_lado || '').trim(),
-    String(est.etiqueta || ('Est. ' + (est.numero_lado || ''))).trim(),
-    Math.round(Number(est.x || 0)),
-    Math.round(Number(est.y || 0)),
+    numLado,
+    String(est.etiqueta || ('Est. ' + numLado)).trim(),
+    Math.round(Number(est.x !== undefined ? est.x : (existingRow ? existingRow[idx.x] : 0))),
+    Math.round(Number(est.y !== undefined ? est.y : (existingRow ? existingRow[idx.y] : 0))),
     w,
     h,
     Number(est.filas !== undefined ? est.filas : (existingRow ? existingRow[idx.filas] : 1)) || 1,
     Number(est.columnas !== undefined ? est.columnas : (existingRow ? existingRow[idx.columnas] : 1)) || 1,
     String(est.orientacion !== undefined ? est.orientacion : (existingRow ? existingRow[idx.orientacion] : defaultOrient)) || defaultOrient,
-    String(est.subdivisiones_json !== undefined ? est.subdivisiones_json : (existingRow ? existingRow[idx.subdivisiones_json] : '{}')) || '{}'
+    String(est.subdivisiones_json !== undefined ? est.subdivisiones_json : (existingRow ? existingRow[idx.subdivisiones_json] : '{}')) || '{}',
+    frenteDeg
   ];
 
   if (existingRowNum > 0) {
     sheet.getRange(existingRowNum, 1, 1, rowValues.length).setValues([rowValues]);
-    return { ok: true, estanteria_id: estId };
+    return { ok: true, estanteria_id: estId, numero_lado: numLado };
   }
 
   sheet.appendRow(rowValues);
-  return { ok: true, estanteria_id: estId };
+  return { ok: true, estanteria_id: estId, numero_lado: numLado };
 }
 
 /**
- * Actualiza filas (A..Z), columnas (1..100), orientación en mapa y subdivisiones JSON de una estantería.
+ * Inserta una estantería nueva después de `despuesDeNum` (con 1 o 2 caras),
+ * corriendo la numeración posterior (+1 o +2) en Estanterias_Mapa, subdivisiones, Catálogo y Facturas activas.
  */
-function guardarEstructuraEstanteria(estanteriaId, filas, columnas, orientacion, subdivisionesJson) {
+function insertarEstanteriaIntermedia(piso, despuesDeNum, caras) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    ensureSheetsSetup();
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const refNum = Math.max(0, parseInt(despuesDeNum, 10) || 0);
+    const numCaras = Number(caras) === 2 ? 2 : 1;
+
+    const estSheet = ss.getSheetByName(APP_CONFIG.SHEETS.ESTANTERIAS);
+    const estData = estSheet.getDataRange().getValues();
+    const eIdx = indexMap(estData[0]);
+
+    let refRack = null;
+    const estIdToNumChange = {}; // estId -> { oldNum, newNum }
+
+    for (let r = 1; r < estData.length; r++) {
+      const row = estData[r];
+      if (row[eIdx.piso] !== piso) continue;
+      const n = parseInt(row[eIdx.numero_lado], 10);
+      if (n === refNum) {
+        refRack = {
+          x: Number(row[eIdx.x]),
+          y: Number(row[eIdx.y]),
+          width: Number(row[eIdx.width]),
+          height: Number(row[eIdx.height]),
+          frente_deg: Number(row[eIdx.frente_deg] || 0)
+        };
+      }
+      if (!isNaN(n) && n > refNum) {
+        const newN = n + numCaras;
+        estIdToNumChange[row[eIdx.estanteria_id]] = { oldNum: String(n), newNum: String(newN) };
+        row[eIdx.numero_lado] = String(newN);
+        row[eIdx.etiqueta] = 'Est. ' + newN;
+
+        // Actualizar llaves de subdivisiones_json (ej: 7-A2 -> 9-A2)
+        try {
+          const subs = JSON.parse(row[eIdx.subdivisiones_json] || '{}');
+          const newSubs = {};
+          const oldPrefix = n + '-';
+          const newPrefix = newN + '-';
+          Object.keys(subs).forEach((k) => {
+            const nk = k.startsWith(oldPrefix) ? newPrefix + k.slice(oldPrefix.length) : k;
+            newSubs[nk] = subs[k];
+          });
+          row[eIdx.subdivisiones_json] = JSON.stringify(newSubs);
+        } catch (e) {}
+
+        estSheet.getRange(r + 1, 1, 1, row.length).setValues([row]);
+      }
+    }
+
+    // Actualizar nomenclaturas en Catalogo_Ubicaciones
+    const catSheet = ss.getSheetByName(APP_CONFIG.SHEETS.CATALOGO);
+    const catData = catSheet.getDataRange().getValues();
+    const cIdx = indexMap(catData[0]);
+    for (let r = 1; r < catData.length; r++) {
+      const row = catData[r];
+      const chg = estIdToNumChange[row[cIdx.estanteria_id]];
+      if (chg && row[cIdx.nomenclatura]) {
+        const nom = String(row[cIdx.nomenclatura]);
+        if (nom.startsWith(chg.oldNum + '-')) {
+          catSheet.getRange(r + 1, cIdx.nomenclatura + 1).setValue(chg.newNum + '-' + nom.slice(chg.oldNum.length + 1));
+        }
+      }
+    }
+
+    // Actualizar nomenclaturas en Detalle_Facturas
+    const detSheet = ss.getSheetByName(APP_CONFIG.SHEETS.DETALLE);
+    const detData = detSheet.getDataRange().getValues();
+    const dIdx = indexMap(detData[0]);
+    for (let r = 1; r < detData.length; r++) {
+      const row = detData[r];
+      const chg = estIdToNumChange[row[dIdx.estanteria_id]];
+      if (chg && row[dIdx.nomenclatura]) {
+        const nom = String(row[dIdx.nomenclatura]);
+        if (nom.startsWith(chg.oldNum + '-')) {
+          detSheet.getRange(r + 1, dIdx.nomenclatura + 1).setValue(chg.newNum + '-' + nom.slice(chg.oldNum.length + 1));
+        }
+      }
+    }
+
+    // Crear 1 o 2 nuevas estanterías cerca de refRack (o en el centro)
+    const baseX = refRack ? Math.min(1800, refRack.x + 60) : 900;
+    const baseY = refRack ? Math.min(1800, refRack.y + 60) : 900;
+    const baseW = refRack ? refRack.width : 180;
+    const baseH = refRack ? refRack.height : 60;
+    const baseFrente = refRack ? refRack.frente_deg : 0;
+
+    const createdIds = [];
+    const r1 = guardarEstanteria({
+      piso: piso,
+      numero_lado: String(refNum + 1),
+      etiqueta: 'Est. ' + (refNum + 1),
+      x: baseX,
+      y: baseY,
+      width: baseW,
+      height: baseH,
+      frente_deg: baseFrente
+    });
+    createdIds.push(r1.estanteria_id);
+
+    if (numCaras === 2) {
+      const oppFrente = (baseFrente + 180) % 360;
+      const offsetX = (baseFrente === 90 || baseFrente === 270) ? baseW + 8 : 0;
+      const offsetY = (baseFrente === 0 || baseFrente === 180) ? baseH + 8 : 0;
+      const r2 = guardarEstanteria({
+        piso: piso,
+        numero_lado: String(refNum + 2),
+        etiqueta: 'Est. ' + (refNum + 2),
+        x: Math.min(1900, baseX + offsetX),
+        y: Math.min(1900, baseY + offsetY),
+        width: baseW,
+        height: baseH,
+        frente_deg: oppFrente
+      });
+      createdIds.push(r2.estanteria_id);
+    }
+
+    return { ok: true, createdIds: createdIds, shifted: Object.keys(estIdToNumChange).length };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Actualiza filas (A..Z), columnas (1..100), orientación/frente y subdivisiones JSON de una estantería.
+ */
+function guardarEstructuraEstanteria(estanteriaId, filas, columnas, orientacion, subdivisionesJson, frenteDeg) {
   ensureSheetsSetup();
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(APP_CONFIG.SHEETS.ESTANTERIAS);
@@ -147,6 +293,9 @@ function guardarEstructuraEstanteria(estanteriaId, filas, columnas, orientacion,
       sheet.getRange(r + 1, idx.subdivisiones_json + 1).setValue(
         typeof subdivisionesJson === 'string' ? subdivisionesJson : JSON.stringify(subdivisionesJson || {})
       );
+      if (frenteDeg !== undefined && idx.frente_deg !== undefined) {
+        sheet.getRange(r + 1, idx.frente_deg + 1).setValue(Number(frenteDeg));
+      }
       return { ok: true };
     }
   }

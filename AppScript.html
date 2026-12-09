@@ -529,27 +529,26 @@
 
   function getStopCoordsInRack(est, colNum) {
     if (!est) return { x: 1000, y: 1900 };
+    const x = Number(est.x), y = Number(est.y), w = Number(est.width), h = Number(est.height);
     const cols = Math.max(1, Number(est.columnas || 1));
-    const orient = est.orientacion || (est.width >= est.height ? 'H' : 'V');
+    const frente = (est.frente_deg !== undefined && est.frente_deg !== '') ? Number(est.frente_deg) : (w >= h ? 0 : 90);
+
     if (cols > 1 && colNum >= 1 && colNum <= cols) {
-      if (orient === 'H') {
-        const colW = Number(est.width) / cols;
-        return {
-          x: Number(est.x) + Number(est.width) - (colNum - 0.5) * colW,
-          y: Number(est.y) + Number(est.height) / 2
-        };
-      } else {
-        const colH = Number(est.height) / cols;
-        return {
-          x: Number(est.x) + Number(est.width) / 2,
-          y: Number(est.y) + Number(est.height) - (colNum - 0.5) * colH
-        };
+      if (frente === 0) {
+        const colW = w / cols;
+        return { x: x + w - (colNum - 0.5) * colW, y: y + h / 2 };
+      } else if (frente === 180) {
+        const colW = w / cols;
+        return { x: x + (colNum - 0.5) * colW, y: y + h / 2 };
+      } else if (frente === 90) {
+        const colH = h / cols;
+        return { x: x + w / 2, y: y + (colNum - 0.5) * colH };
+      } else { // 270
+        const colH = h / cols;
+        return { x: x + w / 2, y: y + h - (colNum - 0.5) * colH };
       }
     }
-    return {
-      x: Number(est.x) + Number(est.width) / 2,
-      y: Number(est.y) + Number(est.height) / 2
-    };
+    return { x: x + w / 2, y: y + h / 2 };
   }
 
   function buildFloorRoute(piso, items) {
@@ -623,26 +622,39 @@
         ctx.fillText('Plano de ' + pisoLabel(piso) + ' (sin imagen cargada aún)', 120, 120);
       }
 
-      // Dibujar rectángulos de estanterías y sus columnas (1..N der->izq)
+      // Dibujar rectángulos de estanterías, su frente y sus columnas
       route.estanterias.forEach((e) => {
+        const x = Number(e.x), y = Number(e.y), w = Number(e.width), h = Number(e.height);
+        const frente = (e.frente_deg !== undefined && e.frente_deg !== '') ? Number(e.frente_deg) : (w >= h ? 0 : 90);
         ctx.strokeStyle = 'rgba(2, 106, 167, 0.55)';
         ctx.lineWidth = 4;
         ctx.fillStyle = 'rgba(2, 106, 167, 0.08)';
-        ctx.fillRect(e.x, e.y, e.width, e.height);
-        ctx.strokeRect(e.x, e.y, e.width, e.height);
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
+
+        // Línea de frente
+        ctx.strokeStyle = 'rgba(255, 86, 48, 0.75)';
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        if (frente === 0) { ctx.moveTo(x, y + h); ctx.lineTo(x + w, y + h); }
+        else if (frente === 90) { ctx.moveTo(x + w, y); ctx.lineTo(x + w, y + h); }
+        else if (frente === 180) { ctx.moveTo(x, y); ctx.lineTo(x + w, y); }
+        else { ctx.moveTo(x, y); ctx.lineTo(x, y + h); }
+        ctx.stroke();
 
         const cols = Math.max(1, Number(e.columnas || 1));
-        const orient = e.orientacion || (e.width >= e.height ? 'H' : 'V');
         if (cols > 1) {
           ctx.strokeStyle = 'rgba(9, 30, 66, 0.35)';
           ctx.lineWidth = 2;
           for (let c = 1; c < cols; c++) {
-            if (orient === 'H') {
-              const lineX = Number(e.x) + Number(e.width) - c * (Number(e.width) / cols);
-              ctx.beginPath(); ctx.moveTo(lineX, e.y); ctx.lineTo(lineX, Number(e.y) + Number(e.height)); ctx.stroke();
+            if (frente === 0 || frente === 180) {
+              const colW = w / cols;
+              const lx = frente === 0 ? (x + w - c * colW) : (x + c * colW);
+              ctx.beginPath(); ctx.moveTo(lx, y); ctx.lineTo(lx, y + h); ctx.stroke();
             } else {
-              const lineY = Number(e.y) + Number(e.height) - c * (Number(e.height) / cols);
-              ctx.beginPath(); ctx.moveTo(e.x, lineY); ctx.lineTo(Number(e.x) + Number(e.width), lineY); ctx.stroke();
+              const colH = h / cols;
+              const ly = frente === 90 ? (y + c * colH) : (y + h - c * colH);
+              ctx.beginPath(); ctx.moveTo(x, ly); ctx.lineTo(x + w, ly); ctx.stroke();
             }
           }
         }

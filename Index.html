@@ -126,8 +126,9 @@
         </div>
 
         <div style="display:flex; flex-wrap:wrap; gap:8px; margin:12px 0;">
-          <button class="btn btn-light btn-sm" id="modeSelectBtn" onclick="setEditorMode('SELECT')">👆 Seleccionar</button>
-          <button class="btn btn-primary btn-sm" id="modeRectBtn" onclick="setEditorMode('DRAW_RECT')">▭ Dibujar Estantería</button>
+          <button class="btn btn-light btn-sm" id="modeSelectBtn" onclick="setEditorMode('SELECT')">👆 Seleccionar / Mover</button>
+          <button class="btn btn-primary btn-sm" id="modeRectBtn" onclick="setEditorMode('DRAW_RECT')">▭ Dibujar Estantería (Auto N°)</button>
+          <button class="btn btn-success btn-sm" onclick="openInsertIntermediatePrompt()">➕ Insertar entre estanterías</button>
           <button class="btn btn-warning btn-sm" id="modeDoorBtn" onclick="setEditorMode('SET_DOOR')">🚪 Marcar Puerta / Entrega</button>
           <span id="editorHint" style="font-size:12px; color:var(--trello-muted); align-self:center;"></span>
         </div>
@@ -146,24 +147,37 @@
               <div id="rackForm" style="display:none;">
                 <div style="display:flex; gap:6px; margin-bottom:8px;">
                   <input type="text" id="rackNumLado" class="search-input" style="min-width:90px; flex:1;" placeholder="N° Estantería (ej: 3)">
-                  <button class="btn btn-primary btn-sm" onclick="saveSelectedRack()">Guardar N°</button>
+                  <button class="btn btn-primary btn-sm" onclick="saveSelectedRack()">Guardar</button>
                   <button class="btn btn-danger btn-sm" onclick="deleteSelectedRack()">🗑️</button>
+                </div>
+
+                <div style="background:#EBECF0; padding:8px; border-radius:8px; margin-bottom:8px;">
+                  <div style="font-size:12px; font-weight:700; margin-bottom:6px;">📏 Posición, Tamaño y Frente (0°, 90°, 180°, 270°)</div>
+                  <div style="display:grid; grid-template-columns: repeat(4, 1fr); gap:6px; margin-bottom:6px;">
+                    <label style="font-size:11px;">X <input type="number" id="rackX" class="search-input" style="min-width:0; width:100%;"></label>
+                    <label style="font-size:11px;">Y <input type="number" id="rackY" class="search-input" style="min-width:0; width:100%;"></label>
+                    <label style="font-size:11px;">Ancho <input type="number" id="rackW" min="20" class="search-input" style="min-width:0; width:100%;"></label>
+                    <label style="font-size:11px;">Alto <input type="number" id="rackH" min="20" class="search-input" style="min-width:0; width:100%;"></label>
+                  </div>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <select id="rackFrente" class="search-input" style="min-width:0; flex:1;">
+                      <option value="0">0° — Frente hacia Abajo ↓ (Col 1 a la derecha)</option>
+                      <option value="90">90° — Frente hacia Derecha → (Col 1 arriba)</option>
+                      <option value="180">180° — Frente hacia Arriba ↑ (Col 1 a la izquierda)</option>
+                      <option value="270">270° — Frente hacia Izquierda ← (Col 1 abajo)</option>
+                    </select>
+                    <button class="btn btn-primary btn-sm" onclick="saveSelectedRack()">Aplicar</button>
+                  </div>
                 </div>
 
                 <div style="background:#EBECF0; padding:8px; border-radius:8px; margin-bottom:10px;">
                   <div style="font-size:12px; font-weight:700; margin-bottom:6px;">📐 Dividir Estantería (Abajo→Arriba A..Z | Der→Izq 1..100)</div>
-                  <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:6px; margin-bottom:6px;">
+                  <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px; margin-bottom:6px;">
                     <label style="font-size:11px;">Niveles (A→Z)
                       <input type="number" id="rackFilas" min="1" max="26" value="1" class="search-input" style="min-width:0; width:100%;">
                     </label>
                     <label style="font-size:11px;">Columnas (1→100)
                       <input type="number" id="rackCols" min="1" max="100" value="1" class="search-input" style="min-width:0; width:100%;">
-                    </label>
-                    <label style="font-size:11px;">Eje en mapa
-                      <select id="rackOrient" class="search-input" style="min-width:0; width:100%;">
-                        <option value="H">Horizontal (Der→Izq)</option>
-                        <option value="V">Vertical (Abajo→Arriba)</option>
-                      </select>
                     </label>
                   </div>
                   <button class="btn btn-primary btn-sm" style="width:100%;" onclick="applyRackDivision()">📐 Aplicar División</button>

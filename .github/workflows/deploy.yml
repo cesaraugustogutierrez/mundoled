@@ -35,3 +35,6 @@ jobs:
 
       - name: Push to Google Apps Script
         run: npx --yes @google/clasp@3.4.1 push --force
+
+      - name: Update Web App Deployment
+        run: npx --yes @google/clasp@3.4.1 deploy --deploymentId AKfycbzOYgb7iRfavkgaNcqVXtDDOxroDWnlvYcZljcGEJfJ7C4B7IaSgSmURtHb30vaANfPYw -d "Auto deploy ${{ github.sha }}"

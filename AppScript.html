@@ -75,6 +75,9 @@
         if (APP.activeModalFacturaId) {
           renderCardModalContent(APP.activeModalFacturaId);
         }
+        if (APP.currentView === 'editor' && typeof renderCatalogInventoryTable === 'function') {
+          renderCatalogInventoryTable();
+        }
       })
       .withFailureHandler(() => {
         setSyncStatus('Sin conexión', '#EB5A46');
@@ -102,6 +105,7 @@
     } else if (viewName === 'editor') {
       setSyncStatus('Modo Editor', '#0079BF');
       if (typeof renderEditorCanvas === 'function') renderEditorCanvas();
+      if (typeof renderCatalogInventoryTable === 'function') renderCatalogInventoryTable();
     }
     if (viewName === 'kpis') loadKPIs();
   }

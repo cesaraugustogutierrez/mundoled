@@ -207,6 +207,69 @@
 
     setEditorMode('SELECT');
     renderEditorCanvas();
+    renderCatalogInventoryTable();
+  }
+
+  function renderCatalogInventoryTable() {
+    const tbody = document.getElementById('catalogInventoryBody');
+    const summaryEl = document.getElementById('catalogSummary');
+    if (!tbody || !APP.state) return;
+
+    const all = APP.state.catalogo || [];
+    const ubicados = all.filter((c) => Boolean(c.piso && c.nomenclatura)).length;
+    const sinUbicar = all.length - ubicados;
+    if (summaryEl) {
+      summaryEl.textContent = `Total: ${all.length} productos | ✅ Ubicados: ${ubicados} | 🟡 Sin ubicar: ${sinUbicar}`;
+    }
+
+    const q = (document.getElementById('catalogFilterText').value || '').trim().toLowerCase();
+    const pFilter = document.getElementById('catalogFilterPiso').value;
+
+    const filtered = all.filter((c) => {
+      const hasLoc = Boolean(c.piso && c.nomenclatura);
+      if (pFilter === 'UNLOCATED' && hasLoc) return false;
+      if (pFilter !== 'ALL' && pFilter !== 'UNLOCATED' && c.piso !== pFilter) return false;
+      if (!q) return true;
+      return String(c.codigo).toLowerCase().includes(q) ||
+             String(c.descripcion || '').toLowerCase().includes(q) ||
+             String(c.nomenclatura || '').toLowerCase().includes(q);
+    });
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" style="color:var(--trello-muted); text-align:center; padding:14px;">No hay productos con ese filtro.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = filtered.slice(0, 300).map((c) => {
+      const hasLoc = Boolean(c.piso && c.nomenclatura);
+      return `
+        <tr>
+          <td><code>${escapeHtml(c.codigo)}</code></td>
+          <td>${escapeHtml(c.descripcion || '')}</td>
+          <td>${c.piso ? `<span class="label-pill lbl-${c.piso}">${pisoLabel(c.piso)}</span>` : '<span class="label-pill lbl-SIN">Sin piso</span>'}</td>
+          <td><strong>${escapeHtml(c.nomenclatura || '—')}</strong></td>
+          <td>${hasLoc ? '✅ Ubicado' : '🟡 Pendiente'}</td>
+          <td style="white-space:nowrap;">
+            ${c.estanteria_id ? `<button class="btn btn-light btn-sm" onclick="jumpToRackFromTable('${c.piso}', '${c.estanteria_id}')">📍 Ver</button> ` : ''}
+            <button class="btn btn-danger btn-sm" onclick="deleteCatalogRowFromTable('${escapeHtml(c.codigo)}')">🗑️</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function jumpToRackFromTable(piso, estanteriaId) {
+    document.getElementById('editorPisoSelect').value = piso;
+    EDITOR.piso = piso;
+    selectRack(estanteriaId);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function deleteCatalogRowFromTable(codigo) {
+    if (!confirm('¿Eliminar el código ' + codigo + ' del catálogo?')) return;
+    APP.state.catalogo = (APP.state.catalogo || []).filter((c) => String(c.codigo) !== String(codigo));
+    renderCatalogInventoryTable();
+    google.script.run.eliminarCodigoCatalogo(codigo);
   }
 
   function onEditorPisoChange() {

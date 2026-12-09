@@ -223,6 +223,43 @@
           </div>
         </div>
       </div>
+
+      <div class="panel">
+        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:10px;">
+          <div>
+            <h3 style="margin:0;">📦 Inventario y Ubicaciones Asignadas</h3>
+            <div id="catalogSummary" style="font-size:12px; color:var(--trello-muted); margin-top:2px;"></div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <input type="text" id="catalogFilterText" class="search-input" placeholder="Buscar código, nombre o casilla..." oninput="renderCatalogInventoryTable()">
+            <select id="catalogFilterPiso" class="role-select" style="border:1px solid #DFE1E6;" onchange="renderCatalogInventoryTable()">
+              <option value="ALL">Todos los pisos</option>
+              <option value="UNLOCATED">🟡 Sin ubicar</option>
+              <option value="SOTANO">🟣 Sótano</option>
+              <option value="PISO_1">🩵 Piso 1</option>
+              <option value="PISO_2">🩷 Piso 2</option>
+              <option value="PISO_3">🔵 Piso 3</option>
+              <option value="PISO_4">🟢 Piso 4</option>
+              <option value="PISO_5">🟠 Piso 5</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-wrap" style="max-height:380px; overflow-y:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Código</th>
+                <th>Descripción</th>
+                <th>Piso</th>
+                <th>Estantería / Casilla</th>
+                <th>Estado</th>
+                <th>Acción</th>
+              </tr>
+            </thead>
+            <tbody id="catalogInventoryBody"></tbody>
+          </table>
+        </div>
+      </div>
     </section>
   </main>
 

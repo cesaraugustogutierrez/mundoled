@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <title>Mundo LED - Inventario & Picking</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <?!= include('Styles'); ?>
 </head>
 <body>
@@ -16,7 +17,7 @@
 
     <nav class="nav-tabs">
       <button class="nav-btn active" data-view="board" onclick="switchView('board')">📋 Tablero</button>
-      <button class="nav-btn" data-view="upload" onclick="switchView('upload')">📄 Cargar Factura PDF</button>
+      <button class="nav-btn" data-view="upload" onclick="switchView('upload')">📄 Cargar Factura</button>
       <button class="nav-btn" data-view="kpis" onclick="switchView('kpis')">📊 Dashboard KPIs</button>
       <button class="nav-btn" data-view="editor" onclick="switchView('editor')">🗺️ Planos</button>
       <button class="nav-btn" data-view="catalogo" onclick="switchView('catalogo')">📦 Catálogo</button>
@@ -41,58 +42,13 @@
   </header>
 
   <main>
-    <!-- VISTA 1: TABLERO KANBAN TRELLO + MODO OPERATIVO DE PISO -->
+    <!-- VISTA 1: TABLERO KANBAN TRELLO -->
     <section id="view-board" class="view-section active">
-      <!-- MODO OPERATIVO UNIFICADO PARA PISOS (Sótano, Piso 1..5) -->
-      <div id="floorPickingContainer" style="display:none;">
-        <div class="panel" style="padding:10px 14px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;">
-          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-            <span id="floorModeTitle" style="font-size:16px; font-weight:800;">📍 Piso</span>
-            <span id="floorRouteSummaryBadge" style="font-size:12px; color:var(--trello-muted);"></span>
-          </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button class="btn btn-light btn-sm" onclick="toggleFloorKanbanOverride()">📋 Ver Tablero General</button>
-            <button class="btn btn-light btn-sm" onclick="manualSync()">🔄 Actualizar</button>
-          </div>
-        </div>
-
-        <div class="floor-workspace">
-          <!-- Izquierda: Plano 2000x2000 con opacidad 50% en vacías y verde 100% numerado en activas -->
-          <div class="panel" style="padding:12px; margin-bottom:0;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; font-size:12px;">
-              <strong>🗺️ Mapa de Recorrido (#1 más lejano → Puerta)</strong>
-              <span style="color:var(--trello-muted);">🟢 Con producto | ⚪ 50% Sin producto</span>
-            </div>
-            <div class="map-viewport">
-              <canvas id="floorPickCanvas" class="map-canvas" width="2000" height="2000"></canvas>
-            </div>
-          </div>
-
-          <!-- Derecha: Cuadritos de la estantería activa + Botones Aceptar / Novedad / Confirmar Puerta -->
-          <div class="panel" id="floorActiveStopPanel" style="margin-bottom:0;"></div>
-        </div>
-
-        <!-- Abajo: Facturas del piso (resaltando la activa y permitiendo agrupar recorrido) -->
-        <div class="panel">
-          <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
-            <div>
-              <h3 style="margin:0;">🧾 Facturas en mi Piso</h3>
-              <div style="font-size:12px; color:var(--trello-muted);">
-                Toca una factura para trabajarla, o marca <strong>➕ Agrupar</strong> en varias facturas para hacer un solo recorrido.
-              </div>
-            </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;" id="floorGroupControls"></div>
-          </div>
-          <div id="floorInvoicesStrip" class="floor-invoices-grid"></div>
-        </div>
-      </div>
-
-      <!-- TABLERO KANBAN GENERAL (Jefe de Almacén, Picking Piso 1, o vista general) -->
       <div id="kanbanGeneralContainer">
         <div class="board-toolbar">
           <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-            <button class="btn btn-primary btn-sm" id="backToFloorWorkspaceBtn" style="display:none;" onclick="toggleFloorKanbanOverride()">
-              ⬅️ Volver a Mi Pantalla de Recolección
+            <button class="btn btn-primary btn-sm" id="goToFloorPlanosBtn" style="display:none;" onclick="goToMyFloorPlanos()">
+              🗺️ Ir a Recolección en mi Piso
             </button>
             <input type="text" id="searchBoard" class="search-input" placeholder="Buscar factura, cliente o código..." oninput="renderBoard()">
             <label style="font-size:13px; display:flex; align-items:center; gap:5px; cursor:pointer;">
@@ -108,36 +64,79 @@
       </div>
     </section>
 
-    <!-- VISTA 2: CARGAR FACTURA PDF (ORIÓN PLUS) -->
+    <!-- VISTA 2: CARGAR FACTURA (PDF, ARRASTRAR, PEGAR CAPTURA O FOTO) -->
     <section id="view-upload" class="view-section">
       <div class="panel">
-        <h2 style="margin-top:0;">📄 Cargar Factura Electrónica (PDF Orión PLUS)</h2>
-        <p style="color:var(--trello-muted); font-size:13px;">
-          Sube el PDF generado por Orión PLUS. El sistema extrae los códigos, omite automáticamente bolsas/impuestos configurados y asigna cada ítem a su piso y estantería.
+        <h2 style="margin-top:0;">📄 Cargar Factura (PDF, Captura o Foto)</h2>
+        <p style="color:var(--trello-muted); font-size:13px; margin-bottom:10px;">
+          Arrastra el <strong>PDF</strong> de Orión PLUS / Taxxa, pega una <strong>captura de pantalla</strong> con <code>Ctrl + V</code>, o <strong>toma una foto</strong>. El sistema extrae códigos y cantidades y puedes revisar o ajustar cualquier línea antes de enviarla a bodega.
         </p>
-        <input type="file" id="pdfFileInput" accept="application/pdf" onchange="handlePdfUpload(event)" style="margin:10px 0;">
-        <div id="pdfStatus" style="font-size:13px; font-weight:600; margin-top:6px;"></div>
+
+        <div id="invoiceDropZone" class="upload-dropzone"
+          onclick="if(event.target===this || event.target.closest('.dropzone-trigger')) document.getElementById('pdfFileInput').click();"
+          ondragover="onInvoiceDragOver(event)"
+          ondragleave="onInvoiceDragLeave(event)"
+          ondrop="onInvoiceDrop(event)">
+          <div class="dropzone-trigger" style="font-size:32px; margin-bottom:6px;">📄 📷 📋</div>
+          <div class="dropzone-trigger" style="font-weight:800; font-size:15px;">
+            Arrastra aquí tu PDF o imagen, o presiona <code>Ctrl + V</code> para pegar una captura
+          </div>
+          <div class="dropzone-trigger" style="font-size:12px; color:var(--trello-muted); margin-top:4px;">
+            Compatible con PDF digital (Orión PLUS / Taxxa) e imágenes (PNG, JPG, captura de pantalla, foto de cámara)
+          </div>
+
+          <div class="upload-actions-row" onclick="event.stopPropagation();">
+            <label class="btn btn-primary btn-sm" style="cursor:pointer;">
+              📂 Seleccionar PDF o Imagen
+              <input type="file" id="pdfFileInput" accept="application/pdf,image/*" onchange="handleInvoiceFileInput(event)" style="display:none;">
+            </label>
+            <label class="btn btn-success btn-sm" style="cursor:pointer;">
+              📷 Tomar Foto
+              <input type="file" id="cameraPhotoInput" accept="image/*" capture="environment" onchange="handleInvoiceFileInput(event)" style="display:none;">
+            </label>
+            <button type="button" class="btn btn-warning btn-sm" onclick="pasteInvoiceFromClipboard()">
+              📋 Pegar Captura (Ctrl+V)
+            </button>
+          </div>
+
+          <div id="ocrPreviewWrap" style="display:none; margin-top:10px;">
+            <img id="ocrPreviewImg" class="ocr-preview-thumb" alt="Vista previa de captura">
+          </div>
+        </div>
+
+        <div id="pdfStatus" style="font-size:13px; font-weight:600; margin-top:8px;"></div>
       </div>
 
       <div id="pdfPreviewPanel" class="panel" style="display:none;">
-        <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:10px;">
-          <div>
-            <h3 style="margin:0;" id="prevFacturaNum">Factura</h3>
-            <div style="font-size:13px; color:var(--trello-muted);" id="prevFacturaMeta"></div>
+        <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:12px;">
+          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; flex:1;">
+            <label style="font-size:12px; font-weight:700;">Factura:
+              <input type="text" id="prevFacturaNumInput" class="search-input" style="min-width:130px; padding:5px 8px;" oninput="syncPreviewHeaderFields()">
+            </label>
+            <label style="font-size:12px; font-weight:700;">Cliente:
+              <input type="text" id="prevFacturaClienteInput" class="search-input" style="min-width:180px; padding:5px 8px;" oninput="syncPreviewHeaderFields()">
+            </label>
+            <label style="font-size:12px; font-weight:700;">Fecha:
+              <input type="date" id="prevFacturaFechaInput" class="search-input" style="min-width:130px; padding:5px 8px;" oninput="syncPreviewHeaderFields()">
+            </label>
           </div>
-          <button class="btn btn-success" id="btnEnviarFactura" onclick="confirmarEnviarFactura()">🚀 Enviar a Bodega</button>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-light btn-sm" onclick="addManualPreviewItem()">➕ Agregar línea</button>
+            <button class="btn btn-success" id="btnEnviarFactura" onclick="confirmarEnviarFactura()">🚀 Enviar a Bodega</button>
+          </div>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
                 <th>#</th>
-                <th>Código</th>
-                <th>Descripción</th>
-                <th>UND</th>
-                <th>Cant</th>
+                <th style="min-width:110px;">Código</th>
+                <th style="min-width:180px;">Descripción</th>
+                <th style="width:72px;">UND</th>
+                <th style="width:76px;">Cant</th>
                 <th>Piso / Ubicación</th>
                 <th>Estado</th>
+                <th style="width:42px;"></th>
               </tr>
             </thead>
             <tbody id="pdfPreviewBody"></tbody>
@@ -159,133 +158,178 @@
       <div id="kpiContent"></div>
     </section>
 
-    <!-- VISTA 4: EDITOR DE PLANOS (2000x2000) Y CATÁLOGO -->
+    <!-- VISTA 4: PLANOS (ENFOCADO EN PICKING + BOTÓN EDITAR PLANO PARA JEFE DE ALMACÉN) -->
     <section id="view-editor" class="view-section">
-      <div class="panel">
-        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between;">
-          <h2 style="margin:0;">🗺️ Editor de Planos (2000×2000 px) y Estanterías</h2>
-          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-            <select id="editorPisoSelect" class="role-select" style="border:1px solid #DFE1E6;" onchange="onEditorPisoChange()">
-              <option value="SOTANO">Sótano (Almacén)</option>
-              <option value="PISO_1">Piso 1 (Sala de Ventas)</option>
-              <option value="PISO_2">Piso 2 (Exhibición)</option>
-              <option value="PISO_3">Piso 3 (Bodega)</option>
-              <option value="PISO_4">Piso 4 (Bodega)</option>
-              <option value="PISO_5">Piso 5 (Bodega)</option>
-            </select>
+      <!-- Barra superior unificada de Planos -->
+      <div class="panel" style="padding:10px 14px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between;">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <h2 id="planosHeaderTitle" style="margin:0; font-size:17px;">🗺️ Planos — Picking por Piso</h2>
+          <select id="editorPisoSelect" class="role-select" style="border:1px solid #DFE1E6;" onchange="onEditorPisoChange()">
+            <option value="SOTANO">Sótano (Almacén)</option>
+            <option value="PISO_1">Piso 1 (Sala de Ventas)</option>
+            <option value="PISO_2">Piso 2 (Exhibición)</option>
+            <option value="PISO_3">Piso 3 (Bodega)</option>
+            <option value="PISO_4">Piso 4 (Bodega)</option>
+            <option value="PISO_5">Piso 5 (Bodega)</option>
+          </select>
+          <span id="floorRouteSummaryBadge" style="font-size:12px; color:var(--trello-muted); font-weight:600;"></span>
+        </div>
+
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <button class="btn btn-light btn-sm" onclick="manualSync()">🔄 Actualizar</button>
+          <button class="btn btn-warning btn-sm" id="toggleEditMapBtn" style="display:none;" onclick="togglePlanosEditMode()">
+            ✏️ Editar Plano
+          </button>
+        </div>
+      </div>
+
+      <!-- MODO 1 (POR DEFECTO): PICKING EN PLANO -->
+      <div id="planosPickingMode">
+        <div class="floor-workspace">
+          <!-- Izquierda: Plano 2000x2000 con puntos verdes en la columna exacta (ej: Est. 3 Col. 4) -->
+          <div class="panel" style="padding:12px; margin-bottom:0;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; font-size:12px; flex-wrap:wrap; gap:6px;">
+              <strong>🗺️ Mapa de Recorrido (#1 más lejano → Puerta)</strong>
+              <span style="color:var(--trello-muted);">Toca un punto verde para ver qué recoger</span>
+            </div>
+            <div class="map-viewport">
+              <canvas id="floorPickCanvas" class="map-canvas" width="2000" height="2000"></canvas>
+            </div>
+          </div>
+
+          <!-- Derecha: Cuadritos de la estantería activa + Botones Recogido / Novedad / Confirmar Puerta -->
+          <div class="panel" id="floorActiveStopPanel" style="margin-bottom:0;"></div>
+        </div>
+
+        <!-- Abajo: Facturas con ítems en este piso (con agrupación de varias facturas) -->
+        <div class="panel">
+          <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+            <div>
+              <h3 style="margin:0;" id="floorInvoicesTitle">🧾 Facturas en este Piso</h3>
+              <div style="font-size:12px; color:var(--trello-muted);">
+                Toca una factura para recogerla, o usa <strong>➕ Agrupar</strong> en varias facturas para sumar cantidades en un solo recorrido.
+              </div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;" id="floorGroupControls"></div>
+          </div>
+          <div id="floorInvoicesStrip" class="floor-invoices-grid"></div>
+        </div>
+      </div>
+
+      <!-- MODO 2 (SOLO JEFE DE ALMACÉN AL PULSAR "EDITAR PLANO"): EDITOR DE PLANOS -->
+      <div id="planosEditMode" style="display:none;">
+        <div class="panel">
+          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px;">
             <label class="btn btn-primary btn-sm" style="cursor:pointer;">
               📤 Subir Imagen Plano
               <input type="file" accept="image/*" style="display:none;" onchange="handleMapImageUpload(event)">
             </label>
+            <button class="btn btn-light btn-sm" id="modeSelectBtn" onclick="setEditorMode('SELECT')">👆 Seleccionar / Mover</button>
+            <button class="btn btn-primary btn-sm" id="modeRectBtn" onclick="setEditorMode('DRAW_RECT')">▭ Dibujar Estantería (Auto N°)</button>
+            <button class="btn btn-success btn-sm" onclick="openInsertIntermediatePrompt()">➕ Insertar entre estanterías</button>
+            <button class="btn btn-warning btn-sm" id="modeDoorBtn" onclick="setEditorMode('SET_DOOR')">🚪 Marcar Puerta / Entrega</button>
+            <span id="editorHint" style="font-size:12px; color:var(--trello-muted); align-self:center;"></span>
           </div>
-        </div>
 
-        <div style="display:flex; flex-wrap:wrap; gap:8px; margin:12px 0;">
-          <button class="btn btn-light btn-sm" id="modeSelectBtn" onclick="setEditorMode('SELECT')">👆 Seleccionar / Mover</button>
-          <button class="btn btn-primary btn-sm" id="modeRectBtn" onclick="setEditorMode('DRAW_RECT')">▭ Dibujar Estantería (Auto N°)</button>
-          <button class="btn btn-success btn-sm" onclick="openInsertIntermediatePrompt()">➕ Insertar entre estanterías</button>
-          <button class="btn btn-warning btn-sm" id="modeDoorBtn" onclick="setEditorMode('SET_DOOR')">🚪 Marcar Puerta / Entrega</button>
-          <span id="editorHint" style="font-size:12px; color:var(--trello-muted); align-self:center;"></span>
-        </div>
-
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:14px; align-items:start;">
-          <div>
-            <div class="map-viewport" id="editorMapViewport"
-              ondragover="onCanvasDragOver(event)"
-              ondragleave="onCanvasDragLeave(event)"
-              ondrop="onCanvasDropItem(event)">
-              <canvas id="editorCanvas" class="map-canvas" width="2000" height="2000"></canvas>
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:14px; align-items:start;">
+            <div>
+              <div class="map-viewport" id="editorMapViewport"
+                ondragover="onCanvasDragOver(event)"
+                ondragleave="onCanvasDragLeave(event)"
+                ondrop="onCanvasDropItem(event)">
+                <canvas id="editorCanvas" class="map-canvas" width="2000" height="2000"></canvas>
+              </div>
+              <div id="canvasDropLevelBanner" style="display:none; margin-top:8px; background:#E3FCEF; border:2px solid #36B37E; border-radius:8px; padding:10px;"></div>
             </div>
-            <div id="canvasDropLevelBanner" style="display:none; margin-top:8px; background:#E3FCEF; border:2px solid #36B37E; border-radius:8px; padding:10px;"></div>
-          </div>
 
-          <div>
-            <div class="panel" style="background:#FAFBFC; margin-bottom:12px;">
-              <h3 style="margin-top:0;">📦 Asignar Ítems a Estantería</h3>
-              <div id="selectedRackInfo" style="font-size:13px; color:var(--trello-muted); margin-bottom:8px;">
-                Selecciona un rectángulo en el mapa (usa <strong>Shift + Clic</strong> para seleccionar varios).
-              </div>
-              <div id="batchRackPanel" style="display:none; background:#E6FCFF; border:1px solid #00B8D9; border-radius:8px; padding:10px; margin-bottom:10px;">
-                <div style="font-size:13px; font-weight:800; margin-bottom:6px;" id="batchRackTitle">0 estanterías seleccionadas</div>
-                <div style="display:flex; gap:6px; margin-bottom:6px;">
-                  <select id="batchFrente" class="search-input" style="min-width:0; flex:1;">
-                    <option value="0">0° — Frente hacia Abajo ↓</option>
-                    <option value="90">90° — Frente hacia Derecha →</option>
-                    <option value="180">180° — Frente hacia Arriba ↑</option>
-                    <option value="270">270° — Frente hacia Izquierda ←</option>
-                  </select>
-                  <button class="btn btn-primary btn-sm" onclick="applyBatchFrente()">Aplicar Frente</button>
+            <div>
+              <div class="panel" style="background:#FAFBFC; margin-bottom:12px;">
+                <h3 style="margin-top:0;">📦 Asignar Ítems a Estantería</h3>
+                <div id="selectedRackInfo" style="font-size:13px; color:var(--trello-muted); margin-bottom:8px;">
+                  Selecciona un rectángulo en el mapa (usa <strong>Shift + Clic</strong> para seleccionar varios).
                 </div>
-                <div style="display:grid; grid-template-columns: 1fr 1fr auto; gap:6px; align-items:end;">
-                  <label style="font-size:11px;">Niveles <input type="number" id="batchFilas" min="1" max="26" value="1" class="search-input" style="min-width:0; width:100%;"></label>
-                  <label style="font-size:11px;">Columnas <input type="number" id="batchCols" min="1" max="100" value="1" class="search-input" style="min-width:0; width:100%;"></label>
-                  <button class="btn btn-success btn-sm" onclick="applyBatchDivision()">Dividir Todas</button>
-                </div>
-              </div>
-              <div id="rackForm" style="display:none;">
-                <div style="display:flex; gap:6px; margin-bottom:8px;">
-                  <input type="text" id="rackNumLado" class="search-input" style="min-width:90px; flex:1;" placeholder="N° Estantería (ej: 3)">
-                  <button class="btn btn-primary btn-sm" onclick="saveSelectedRack()">Guardar</button>
-                  <button class="btn btn-danger btn-sm" onclick="deleteSelectedRack()">🗑️</button>
-                </div>
-
-                <div style="background:#EBECF0; padding:8px; border-radius:8px; margin-bottom:8px;">
-                  <div style="font-size:12px; font-weight:700; margin-bottom:6px;">📏 Posición, Tamaño y Frente (0°, 90°, 180°, 270°)</div>
-                  <div style="display:grid; grid-template-columns: repeat(4, 1fr); gap:6px; margin-bottom:6px;">
-                    <label style="font-size:11px;">X <input type="number" id="rackX" class="search-input" style="min-width:0; width:100%;"></label>
-                    <label style="font-size:11px;">Y <input type="number" id="rackY" class="search-input" style="min-width:0; width:100%;"></label>
-                    <label style="font-size:11px;">Ancho <input type="number" id="rackW" min="20" class="search-input" style="min-width:0; width:100%;"></label>
-                    <label style="font-size:11px;">Alto <input type="number" id="rackH" min="20" class="search-input" style="min-width:0; width:100%;"></label>
-                  </div>
-                  <div style="display:flex; gap:6px; align-items:center;">
-                    <select id="rackFrente" class="search-input" style="min-width:0; flex:1;">
-                      <option value="0">0° — Frente hacia Abajo ↓ (Col 1 a la derecha)</option>
-                      <option value="90">90° — Frente hacia Derecha → (Col 1 arriba)</option>
-                      <option value="180">180° — Frente hacia Arriba ↑ (Col 1 a la izquierda)</option>
-                      <option value="270">270° — Frente hacia Izquierda ← (Col 1 abajo)</option>
+                <div id="batchRackPanel" style="display:none; background:#E6FCFF; border:1px solid #00B8D9; border-radius:8px; padding:10px; margin-bottom:10px;">
+                  <div style="font-size:13px; font-weight:800; margin-bottom:6px;" id="batchRackTitle">0 estanterías seleccionadas</div>
+                  <div style="display:flex; gap:6px; margin-bottom:6px;">
+                    <select id="batchFrente" class="search-input" style="min-width:0; flex:1;">
+                      <option value="0">0° — Frente hacia Abajo ↓</option>
+                      <option value="90">90° — Frente hacia Derecha →</option>
+                      <option value="180">180° — Frente hacia Arriba ↑</option>
+                      <option value="270">270° — Frente hacia Izquierda ←</option>
                     </select>
-                    <button class="btn btn-primary btn-sm" onclick="saveSelectedRack()">Aplicar</button>
+                    <button class="btn btn-primary btn-sm" onclick="applyBatchFrente()">Aplicar Frente</button>
+                  </div>
+                  <div style="display:grid; grid-template-columns: 1fr 1fr auto; gap:6px; align-items:end;">
+                    <label style="font-size:11px;">Niveles <input type="number" id="batchFilas" min="1" max="26" value="1" class="search-input" style="min-width:0; width:100%;"></label>
+                    <label style="font-size:11px;">Columnas <input type="number" id="batchCols" min="1" max="100" value="1" class="search-input" style="min-width:0; width:100%;"></label>
+                    <button class="btn btn-success btn-sm" onclick="applyBatchDivision()">Dividir Todas</button>
                   </div>
                 </div>
-
-                <div style="background:#EBECF0; padding:8px; border-radius:8px; margin-bottom:10px;">
-                  <div style="font-size:12px; font-weight:700; margin-bottom:6px;">📐 Dividir Estantería (Abajo→Arriba A..Z | Der→Izq 1..100)</div>
-                  <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px; margin-bottom:6px;">
-                    <label style="font-size:11px;">Niveles (A→Z)
-                      <input type="number" id="rackFilas" min="1" max="26" value="1" class="search-input" style="min-width:0; width:100%;">
-                    </label>
-                    <label style="font-size:11px;">Columnas (1→100)
-                      <input type="number" id="rackCols" min="1" max="100" value="1" class="search-input" style="min-width:0; width:100%;">
-                    </label>
+                <div id="rackForm" style="display:none;">
+                  <div style="display:flex; gap:6px; margin-bottom:8px;">
+                    <input type="text" id="rackNumLado" class="search-input" style="min-width:90px; flex:1;" placeholder="N° Estantería (ej: 3)">
+                    <button class="btn btn-primary btn-sm" onclick="saveSelectedRack()">Guardar</button>
+                    <button class="btn btn-danger btn-sm" onclick="deleteSelectedRack()">🗑️</button>
                   </div>
-                  <button class="btn btn-primary btn-sm" style="width:100%;" onclick="applyRackDivision()">📐 Aplicar División</button>
-                </div>
 
-                <div id="rackCellsContainer"></div>
-                <div id="selectedCellPanel" style="display:none; margin-top:10px; padding:10px; background:#fff; border:1px solid #DFE1E6; border-radius:8px;"></div>
+                  <div style="background:#EBECF0; padding:8px; border-radius:8px; margin-bottom:8px;">
+                    <div style="font-size:12px; font-weight:700; margin-bottom:6px;">📏 Posición, Tamaño y Frente (0°, 90°, 180°, 270°)</div>
+                    <div style="display:grid; grid-template-columns: repeat(4, 1fr); gap:6px; margin-bottom:6px;">
+                      <label style="font-size:11px;">X <input type="number" id="rackX" class="search-input" style="min-width:0; width:100%;"></label>
+                      <label style="font-size:11px;">Y <input type="number" id="rackY" class="search-input" style="min-width:0; width:100%;"></label>
+                      <label style="font-size:11px;">Ancho <input type="number" id="rackW" min="20" class="search-input" style="min-width:0; width:100%;"></label>
+                      <label style="font-size:11px;">Alto <input type="number" id="rackH" min="20" class="search-input" style="min-width:0; width:100%;"></label>
+                    </div>
+                    <div style="display:flex; gap:6px; align-items:center;">
+                      <select id="rackFrente" class="search-input" style="min-width:0; flex:1;">
+                        <option value="0">0° — Frente hacia Abajo ↓ (Col 1 a la derecha)</option>
+                        <option value="90">90° — Frente hacia Derecha → (Col 1 arriba)</option>
+                        <option value="180">180° — Frente hacia Arriba ↑ (Col 1 a la izquierda)</option>
+                        <option value="270">270° — Frente hacia Izquierda ← (Col 1 abajo)</option>
+                      </select>
+                      <button class="btn btn-primary btn-sm" onclick="saveSelectedRack()">Aplicar</button>
+                    </div>
+                  </div>
+
+                  <div style="background:#EBECF0; padding:8px; border-radius:8px; margin-bottom:10px;">
+                    <div style="font-size:12px; font-weight:700; margin-bottom:6px;">📐 Dividir Estantería (Abajo→Arriba A..Z | Der→Izq 1..100)</div>
+                    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px; margin-bottom:6px;">
+                      <label style="font-size:11px;">Niveles (A→Z)
+                        <input type="number" id="rackFilas" min="1" max="26" value="1" class="search-input" style="min-width:0; width:100%;">
+                      </label>
+                      <label style="font-size:11px;">Columnas (1→100)
+                        <input type="number" id="rackCols" min="1" max="100" value="1" class="search-input" style="min-width:0; width:100%;">
+                      </label>
+                    </div>
+                    <button class="btn btn-primary btn-sm" style="width:100%;" onclick="applyRackDivision()">📐 Aplicar División</button>
+                  </div>
+
+                  <div id="rackCellsContainer"></div>
+                  <div id="selectedCellPanel" style="display:none; margin-top:10px; padding:10px; background:#fff; border:1px solid #DFE1E6; border-radius:8px;"></div>
+                </div>
               </div>
             </div>
           </div>
         </div>
-      </div>
 
-      <!-- Catálogo del piso actual en Planos (con botón para activar todo el inventario y arrastrar) -->
-      <div class="panel">
-        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:10px;">
-          <div>
-            <h3 style="margin:0;" id="planosCatalogTitle">🧲 Ítems asignados a este piso</h3>
-            <div style="font-size:12px; color:var(--trello-muted); margin-top:2px;">
-              Arrastra cualquier ítem y suéltalo sobre una <strong>estantería del plano</strong> o sobre el <strong>cuadrito de posición</strong> (ej: 3-A2) para asignarlo automáticamente.
+        <!-- Catálogo del piso actual en Modo Edición (arrastrar y soltar) -->
+        <div class="panel">
+          <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:10px;">
+            <div>
+              <h3 style="margin:0;" id="planosCatalogTitle">🧲 Ítems asignados a este piso</h3>
+              <div style="font-size:12px; color:var(--trello-muted); margin-top:2px;">
+                Arrastra cualquier ítem y suéltalo sobre una <strong>estantería del plano</strong> o sobre el <strong>cuadrito de posición</strong> (ej: 3-A2) para asignarlo automáticamente.
+              </div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <input type="text" id="planosItemSearch" class="search-input" placeholder="Buscar código o nombre..." oninput="renderPlanosDraggableCatalog()">
+              <button class="btn btn-primary btn-sm" id="toggleAllInvInPlanosBtn" onclick="toggleShowAllInventoryInPlanos()">
+                🌐 Ver Todo el Inventario
+              </button>
             </div>
           </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-            <input type="text" id="planosItemSearch" class="search-input" placeholder="Buscar código o nombre..." oninput="renderPlanosDraggableCatalog()">
-            <button class="btn btn-primary btn-sm" id="toggleAllInvInPlanosBtn" onclick="toggleShowAllInventoryInPlanos()">
-              🌐 Ver Todo el Inventario
-            </button>
-          </div>
+          <div id="planosDraggableGrid" class="planos-items-grid"></div>
         </div>
-        <div id="planosDraggableGrid" class="planos-items-grid"></div>
       </div>
     </section>
 

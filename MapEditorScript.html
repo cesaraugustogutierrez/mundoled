@@ -8,6 +8,7 @@
    */
   const EDITOR = {
     piso: 'SOTANO',
+    editMode: false, // false = Picking en plano (por defecto), true = Editar plano (solo Jefe Almacén)
     mode: 'SELECT', // SELECT | DRAW_RECT | SET_DOOR
     selectedRackId: null,
     selectedRackIds: new Set(),
@@ -207,10 +208,12 @@
       renderEditorCanvas();
     });
 
-    // Restaurar piso guardado o elegir automáticamente el primer piso que ya tenga plano o estanterías
-    const savedEditorPiso = localStorage.getItem('mundoled_editor_piso');
+    // Si el rol superior es un piso específico, sincronizar automáticamente
     const validPisos = ['SOTANO', 'PISO_1', 'PISO_2', 'PISO_3', 'PISO_4', 'PISO_5'];
-    if (savedEditorPiso && validPisos.includes(savedEditorPiso)) {
+    const savedEditorPiso = localStorage.getItem('mundoled_editor_piso');
+    if (typeof isFloorRole === 'function' && isFloorRole()) {
+      EDITOR.piso = APP.role;
+    } else if (savedEditorPiso && validPisos.includes(savedEditorPiso)) {
       EDITOR.piso = savedEditorPiso;
     } else if (APP.state) {
       const sotanoHasData = (APP.state.estanterias || []).some((e) => e.piso === 'SOTANO') ||
@@ -227,10 +230,61 @@
     if (pisoSel) pisoSel.value = EDITOR.piso;
 
     updateEditorFloorOptions();
+    updatePlanosEditButtonVisibility();
     setEditorMode('SELECT');
-    renderEditorCanvas();
-    renderPlanosDraggableCatalog();
+    togglePlanosEditMode(false);
     renderCatalogInventoryTable();
+  }
+
+  function updatePlanosEditButtonVisibility() {
+    const btn = document.getElementById('toggleEditMapBtn');
+    const canEdit = APP.role === 'ALL';
+    if (btn) {
+      btn.style.display = canEdit ? 'inline-flex' : 'none';
+    }
+    if (!canEdit && EDITOR.editMode) {
+      togglePlanosEditMode(false);
+    }
+  }
+
+  function togglePlanosEditMode(forceState) {
+    const canEdit = APP.role === 'ALL';
+    const nextState = (typeof forceState === 'boolean') ? (forceState && canEdit) : (!EDITOR.editMode && canEdit);
+    EDITOR.editMode = nextState;
+
+    const pickingEl = document.getElementById('planosPickingMode');
+    const editEl = document.getElementById('planosEditMode');
+    const btn = document.getElementById('toggleEditMapBtn');
+    const titleEl = document.getElementById('planosHeaderTitle');
+
+    if (pickingEl) pickingEl.style.display = EDITOR.editMode ? 'none' : 'block';
+    if (editEl) editEl.style.display = EDITOR.editMode ? 'block' : 'none';
+
+    if (btn) {
+      btn.style.display = canEdit ? 'inline-flex' : 'none';
+      if (EDITOR.editMode) {
+        btn.textContent = '✅ Volver a Picking';
+        btn.className = 'btn btn-primary btn-sm';
+      } else {
+        btn.textContent = '✏️ Editar Plano';
+        btn.className = 'btn btn-warning btn-sm';
+      }
+    }
+
+    if (titleEl) {
+      titleEl.textContent = EDITOR.editMode ? '✏️ Planos — Modo Edición' : '🗺️ Planos — Picking por Piso';
+    }
+
+    if (APP.currentView === 'editor') {
+      if (EDITOR.editMode) {
+        setSyncStatus('Modo Editor', '#0079BF');
+        renderEditorCanvas();
+        renderPlanosDraggableCatalog();
+      } else {
+        setSyncStatus('En vivo', '#61BD4F');
+        if (typeof renderFloorWorkspace === 'function') renderFloorWorkspace();
+      }
+    }
   }
 
   function updateEditorFloorOptions() {
@@ -244,11 +298,17 @@
       PISO_4: 'Piso 4 (Bodega)',
       PISO_5: 'Piso 5 (Bodega)'
     };
+    const detalles = APP.state.detalles || [];
     Array.from(sel.options).forEach((opt) => {
       const pid = opt.value;
+      const pendingFacIds = new Set(
+        detalles
+          .filter((d) => d.piso === pid && d.estado !== 'LISTO_DESPACHO' && d.estado !== 'NOVEDAD_PISO' && d.estado !== 'RECIBIDO_PICKING')
+          .map((d) => d.factura_id)
+      );
       const nEst = (APP.state.estanterias || []).filter((e) => e.piso === pid).length;
-      const hasPlano = (APP.state.planos || []).some((p) => p.piso === pid && p.drive_file_id);
-      opt.textContent = `${baseNames[pid] || pid} (${nEst} est.${hasPlano ? ' • Plano ✓' : ''})`;
+      const pendTag = pendingFacIds.size > 0 ? ` • 🔴 ${pendingFacIds.size} fact.` : '';
+      opt.textContent = `${baseNames[pid] || pid}${pendTag} (${nEst} est.)`;
     });
   }
 
@@ -656,12 +716,19 @@
   function onEditorPisoChange() {
     EDITOR.piso = document.getElementById('editorPisoSelect').value;
     localStorage.setItem('mundoled_editor_piso', EDITOR.piso);
-    document.getElementById('canvasDropLevelBanner').style.display = 'none';
+    const dropBanner = document.getElementById('canvasDropLevelBanner');
+    if (dropBanner) dropBanner.style.display = 'none';
     EDITOR.selectedRackId = null;
     EDITOR.selectedCellNom = null;
+    APP.workingFacturaIds.clear();
+    APP.activeStopIdx = 0;
     selectRack(null);
-    renderEditorCanvas();
-    renderPlanosDraggableCatalog();
+    if (EDITOR.editMode) {
+      renderEditorCanvas();
+      renderPlanosDraggableCatalog();
+    } else if (typeof renderFloorWorkspace === 'function') {
+      renderFloorWorkspace();
+    }
   }
 
   function setEditorMode(mode) {

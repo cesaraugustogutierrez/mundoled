@@ -618,6 +618,52 @@
     color: #BF2600;
   }
 
+  /* Zona de carga de facturas (PDF, arrastrar, pegar captura, cámara) */
+  .upload-dropzone {
+    border: 2px dashed #026AA7;
+    background: #F4F9FD;
+    border-radius: 12px;
+    padding: 24px 16px;
+    text-align: center;
+    transition: all 0.15s;
+    cursor: pointer;
+    margin: 10px 0;
+  }
+  .upload-dropzone:hover,
+  .upload-dropzone.drag-over {
+    background: #E6F4FF;
+    border-color: #005A8E;
+    box-shadow: 0 0 0 4px rgba(2, 106, 167, 0.16);
+  }
+  .upload-actions-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .ocr-preview-thumb {
+    max-width: 240px;
+    max-height: 160px;
+    border-radius: 8px;
+    border: 1px solid #DFE1E6;
+    margin-top: 10px;
+    object-fit: contain;
+    background: #fff;
+  }
+  .edit-cell-input {
+    width: 100%;
+    padding: 4px 6px;
+    border: 1px solid #DFE1E6;
+    border-radius: 5px;
+    font-size: 12px;
+    background: #fff;
+  }
+  .edit-cell-input:focus {
+    outline: none;
+    border-color: var(--trello-blue);
+  }
+
   /* Footer */
   footer {
     text-align: center;

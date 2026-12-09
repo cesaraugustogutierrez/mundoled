@@ -37,6 +37,9 @@
     document.getElementById('kpiDesde').value = today;
     document.getElementById('kpiHasta').value = today;
 
+    // Permitir pegar capturas de pantalla (Ctrl+V) en la pestaña Cargar Factura
+    document.addEventListener('paste', handleInvoicePasteEvent);
+
     loadInitial();
   });
 
@@ -65,7 +68,8 @@
   function startPolling() {
     if (APP.pollTimer) clearInterval(APP.pollTimer);
     APP.pollTimer = setInterval(() => {
-      if (APP.currentView === 'board') {
+      const inLivePlanos = APP.currentView === 'editor' && (typeof EDITOR === 'undefined' || !EDITOR.editMode);
+      if (APP.currentView === 'board' || inLivePlanos) {
         manualSync();
       }
     }, 8000);
@@ -83,15 +87,20 @@
         APP.state.planos = res.planos;
         APP.state.estanterias = res.estanterias;
         APP.state.ignorados = res.ignorados;
-        setSyncStatus(APP.currentView === 'board' ? 'En vivo' : 'Modo Editor', APP.currentView === 'board' ? '#61BD4F' : '#0079BF');
+        const inEditMode = APP.currentView === 'editor' && typeof EDITOR !== 'undefined' && EDITOR.editMode;
+        setSyncStatus(inEditMode ? 'Modo Editor' : 'En vivo', inEditMode ? '#0079BF' : '#61BD4F');
         renderBoard();
         if (APP.activeModalFacturaId) {
           renderCardModalContent(APP.activeModalFacturaId);
         }
         if (typeof updateEditorFloorOptions === 'function') updateEditorFloorOptions();
         if (APP.currentView === 'editor') {
-          if (typeof renderEditorCanvas === 'function') renderEditorCanvas();
-          if (typeof renderPlanosDraggableCatalog === 'function') renderPlanosDraggableCatalog();
+          if (inEditMode) {
+            if (typeof renderEditorCanvas === 'function') renderEditorCanvas();
+            if (typeof renderPlanosDraggableCatalog === 'function') renderPlanosDraggableCatalog();
+          } else {
+            renderFloorWorkspace();
+          }
         }
         if (APP.currentView === 'catalogo' && typeof renderCatalogInventoryTable === 'function') {
           renderCatalogInventoryTable();
@@ -121,10 +130,17 @@
     if (viewName === 'board') {
       manualSync();
     } else if (viewName === 'editor') {
-      setSyncStatus('Modo Planos', '#0079BF');
+      if (typeof updatePlanosEditButtonVisibility === 'function') updatePlanosEditButtonVisibility();
       if (typeof updateEditorFloorOptions === 'function') updateEditorFloorOptions();
-      if (typeof renderEditorCanvas === 'function') renderEditorCanvas();
-      if (typeof renderPlanosDraggableCatalog === 'function') renderPlanosDraggableCatalog();
+      const inEditMode = typeof EDITOR !== 'undefined' && EDITOR.editMode;
+      if (inEditMode) {
+        setSyncStatus('Modo Editor', '#0079BF');
+        if (typeof renderEditorCanvas === 'function') renderEditorCanvas();
+        if (typeof renderPlanosDraggableCatalog === 'function') renderPlanosDraggableCatalog();
+      } else {
+        setSyncStatus('En vivo', '#61BD4F');
+        renderFloorWorkspace();
+      }
     } else if (viewName === 'catalogo') {
       setSyncStatus('Modo Catálogo', '#0079BF');
       if (typeof renderCatalogInventoryTable === 'function') renderCatalogInventoryTable();
@@ -135,27 +151,55 @@
   function onRoleChange() {
     APP.role = document.getElementById('roleSelect').value;
     localStorage.setItem('mundoled_role', APP.role);
-    APP.floorKanbanOverride = false;
     APP.workingFacturaIds.clear();
     APP.activeStopIdx = 0;
     clearBatchSelection();
+
+    if (isFloorRole() && typeof EDITOR !== 'undefined') {
+      EDITOR.piso = APP.role;
+      localStorage.setItem('mundoled_editor_piso', APP.role);
+      const pisoSel = document.getElementById('editorPisoSelect');
+      if (pisoSel) pisoSel.value = APP.role;
+    }
+    if (typeof updatePlanosEditButtonVisibility === 'function') {
+      updatePlanosEditButtonVisibility();
+    }
+
     renderBoard();
+    if (APP.currentView === 'editor') {
+      if (typeof EDITOR !== 'undefined' && EDITOR.editMode) {
+        renderEditorCanvas();
+        renderPlanosDraggableCatalog();
+      } else {
+        renderFloorWorkspace();
+      }
+    }
   }
 
-  function toggleFloorKanbanOverride() {
-    APP.floorKanbanOverride = !APP.floorKanbanOverride;
-    renderBoard();
+  function goToMyFloorPlanos() {
+    if (isFloorRole() && typeof EDITOR !== 'undefined') {
+      EDITOR.piso = APP.role;
+      const pisoSel = document.getElementById('editorPisoSelect');
+      if (pisoSel) pisoSel.value = APP.role;
+    }
+    switchView('editor');
   }
 
   function isFloorRole() {
     return ['SOTANO', 'PISO_1', 'PISO_2', 'PISO_3', 'PISO_4', 'PISO_5'].includes(APP.role);
   }
 
-  /* ================== MODO OPERATIVO UNIFICADO DE PISO ================== */
+  function getActivePickingFloor() {
+    if (typeof EDITOR !== 'undefined' && EDITOR.piso) return EDITOR.piso;
+    return isFloorRole() ? APP.role : 'SOTANO';
+  }
+
+  /* ================== MODO PICKING EN PLANOS POR PISO ================== */
   function renderFloorWorkspace() {
-    if (!APP.state || !isFloorRole()) return;
-    const piso = APP.role;
-    document.getElementById('floorModeTitle').textContent = `📍 Recolección en ${pisoLabel(piso)}`;
+    if (!APP.state) return;
+    const piso = getActivePickingFloor();
+    const invTitle = document.getElementById('floorInvoicesTitle');
+    if (invTitle) invTitle.textContent = `🧾 Facturas con ítems en ${pisoLabel(piso)}`;
 
     const detallesPiso = (APP.state.detalles || []).filter((d) => d.piso === piso);
     const itemsByFactura = {};
@@ -355,7 +399,7 @@
       <div>${itemsCardsHtml}</div>
       <div class="pick-action-row">
         <button class="btn btn-success btn-lg-pick" onclick="acceptCurrentFloorStop()">
-          ✅ Aceptar (Ya lo tomé)
+          ✅ Recogido
         </button>
         <button class="btn btn-danger btn-lg-pick" onclick="openNovedadModalForStop()">
           ⚠️ Novedad
@@ -534,7 +578,7 @@
     } else if (ntype === 'OTRA') {
       msgBase = extra || 'Novedad reportada en piso';
     }
-    const fullNote = `[${pisoLabel(APP.role)}] ${msgBase}${extra && ntype !== 'OTRA' ? ' - ' + extra : ''}`;
+    const fullNote = `[${pisoLabel(getActivePickingFloor())}] ${msgBase}${extra && ntype !== 'OTRA' ? ' - ' + extra : ''}`;
 
     const updates = stop.items.map((it) => {
       it.estado = 'NOVEDAD_PISO';
@@ -554,7 +598,7 @@
   }
 
   function confirmFloorDeliveryAtDoor() {
-    const piso = APP.role;
+    const piso = getActivePickingFloor();
     const activeIds = Array.from(APP.workingFacturaIds);
     const itemsToDeliver = (APP.state.detalles || []).filter((d) =>
       d.piso === piso &&
@@ -662,7 +706,7 @@
   }
 
   function groupAllPendingFloorInvoices() {
-    const piso = APP.role;
+    const piso = getActivePickingFloor();
     const detallesPiso = (APP.state.detalles || []).filter((d) => d.piso === piso);
     const pendingFacturaIds = new Set();
     detallesPiso.forEach((d) => {
@@ -687,21 +731,13 @@
   function renderBoard() {
     if (!APP.state) return;
 
-    const floorContainer = document.getElementById('floorPickingContainer');
-    const kanbanContainer = document.getElementById('kanbanGeneralContainer');
-    const backBtn = document.getElementById('backToFloorWorkspaceBtn');
-
-    if (isFloorRole() && !APP.floorKanbanOverride) {
-      floorContainer.style.display = 'block';
-      kanbanContainer.style.display = 'none';
-      document.getElementById('batchBar').classList.remove('visible');
-      renderFloorWorkspace();
-      return;
+    const goBtn = document.getElementById('goToFloorPlanosBtn');
+    if (goBtn) {
+      goBtn.style.display = isFloorRole() ? 'inline-flex' : 'none';
+      if (isFloorRole()) {
+        goBtn.textContent = `🗺️ Ir a Planos (${pisoLabel(APP.role)})`;
+      }
     }
-
-    floorContainer.style.display = 'none';
-    kanbanContainer.style.display = 'block';
-    if (backBtn) backBtn.style.display = isFloorRole() ? 'inline-flex' : 'none';
 
     const boardEl = document.getElementById('kanbanBoard');
     const query = (document.getElementById('searchBoard').value || '').trim().toLowerCase();
@@ -1131,11 +1167,14 @@
 
   /* ================== ALGORITMO DE RUTA (MÁS LEJANO -> PUERTA) ================== */
   function parseColumnaFromNom(nomenclatura) {
-    const parts = String(nomenclatura || '').trim().toUpperCase().split('-');
+    const clean = String(nomenclatura || '').trim().toUpperCase();
+    const parts = clean.split('-');
     if (parts.length >= 2) {
       const m = parts[1].match(/^[A-Z]+(\d+)$/);
       if (m) return Number(m[1]);
     }
+    const direct = clean.match(/^[A-Z]+(\d+)$/);
+    if (direct) return Number(direct[1]);
     return 0;
   }
 
@@ -1387,12 +1426,87 @@
       .getPlanoDataUrl(fileId);
   }
 
-  /* ================== LECTOR DE PDF ORIÓN PLUS ================== */
-  async function handlePdfUpload(event) {
-    const file = event.target.files[0];
-    if (!file) return;
+  /* ================== LECTOR DE FACTURA (PDF, ARRASTRAR, PEGAR CAPTURA, FOTO OCR) ================== */
+  function onInvoiceDragOver(evt) {
+    evt.preventDefault();
+    const dz = document.getElementById('invoiceDropZone');
+    if (dz) dz.classList.add('drag-over');
+  }
+
+  function onInvoiceDragLeave(evt) {
+    const dz = document.getElementById('invoiceDropZone');
+    if (dz) dz.classList.remove('drag-over');
+  }
+
+  function onInvoiceDrop(evt) {
+    evt.preventDefault();
+    onInvoiceDragLeave(evt);
+    const file = evt.dataTransfer && evt.dataTransfer.files && evt.dataTransfer.files[0];
+    if (file) processInvoiceFile(file);
+  }
+
+  function handleInvoiceFileInput(event) {
+    const file = event.target.files && event.target.files[0];
+    if (file) processInvoiceFile(file);
+    event.target.value = '';
+  }
+
+  function handleInvoicePasteEvent(evt) {
+    if (APP.currentView !== 'upload') return;
+    const tag = (evt.target && evt.target.tagName) ? evt.target.tagName.toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+    const items = (evt.clipboardData && evt.clipboardData.items) ? Array.from(evt.clipboardData.items) : [];
+    const mediaItem = items.find((it) => it.kind === 'file' && (it.type.startsWith('image/') || it.type === 'application/pdf'));
+    if (mediaItem) {
+      evt.preventDefault();
+      const file = mediaItem.getAsFile();
+      if (file) processInvoiceFile(file);
+    }
+  }
+
+  async function pasteInvoiceFromClipboard() {
     const statusEl = document.getElementById('pdfStatus');
-    statusEl.textContent = '⏳ Leyendo PDF de Orión PLUS...';
+    if (!navigator.clipboard || !navigator.clipboard.read) {
+      statusEl.textContent = '💡 Presiona Ctrl + V en cualquier parte de esta pantalla para pegar tu captura de pantalla.';
+      return;
+    }
+    try {
+      const clipItems = await navigator.clipboard.read();
+      for (const item of clipItems) {
+        const imgType = item.types.find((t) => t.startsWith('image/'));
+        if (imgType) {
+          const blob = await item.getType(imgType);
+          const file = new File([blob], 'captura_factura.png', { type: imgType });
+          processInvoiceFile(file);
+          return;
+        }
+      }
+      statusEl.textContent = '⚠️ No hay ninguna imagen en el portapapeles. Haz una captura y vuelve a intentar (o presiona Ctrl + V).';
+    } catch (err) {
+      statusEl.textContent = '💡 Presiona Ctrl + V directamente en la página para pegar tu captura de pantalla.';
+    }
+  }
+
+  function processInvoiceFile(file) {
+    const nameLower = String(file.name || '').toLowerCase();
+    const isPdf = file.type === 'application/pdf' || nameLower.endsWith('.pdf');
+    const isImg = file.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp)$/i.test(nameLower);
+
+    if (isPdf) {
+      const wrap = document.getElementById('ocrPreviewWrap');
+      if (wrap) wrap.style.display = 'none';
+      readInvoiceFromPdf(file);
+    } else if (isImg) {
+      readInvoiceFromImage(file);
+    } else {
+      document.getElementById('pdfStatus').textContent = '❌ Formato no compatible. Usa un archivo PDF o una imagen (PNG/JPG).';
+    }
+  }
+
+  async function readInvoiceFromPdf(file) {
+    const statusEl = document.getElementById('pdfStatus');
+    statusEl.textContent = '⏳ Leyendo PDF de Orión PLUS / Taxxa...';
 
     try {
       const buffer = await file.arrayBuffer();
@@ -1421,62 +1535,225 @@
         });
       }
 
-      const fullText = allLines.join('\n');
-      const numMatch = fullText.match(/No\.\s*([A-Z]{2,6}\d+)/i) || fullText.match(/\b(FECL\d+)\b/i);
-      const fechaMatch = fullText.match(/(\d{4}-\d{2}-\d{2})/);
-      const clienteMatch = fullText.match(/(?:Cliente|Comprador):\s*(.+?)(?:\s+Código:|\n|$)/i);
-      const vendedorMatch = fullText.match(/Vendedor:\s*(.+?)(?:\s+Pedido|\n|$)/i);
+      const parsed = parseInvoiceLines(allLines, false);
+      if (parsed.items.length === 0) {
+        statusEl.textContent = '❌ No se detectaron líneas de ítems en el PDF. Verifica que sea un PDF digital o pega una captura de pantalla.';
+        return;
+      }
 
-      const items = [];
-      const itemRegexOrion = /^(\d+)\s+(\d{6,10})\s+(.+?)\s+(UND|CJ|MTR|PAR|ROL|KIT|PZA|SET|GLB|KG|LT|NAR)\s+(\d+(?:[.,]\d+)?)\s+\$/i;
-      const itemRegexTaxxa = /^(\d+)\s+(\d{6,10})\s+(.+?)\s+[\d.,]+\s+(UND|CJ|MTR|PAR|ROL|KIT|PZA|SET|GLB|KG|LT|NAR)\s+(\d+(?:[.,]\d+)?)\s+[\d.,]+%/i;
-      const stopWordsRegex = /^(Pasados|Impresa|Autorizaci|SUBTOTAL|\*\*\*|CUFE|Valor en Letras)/i;
+      APP.parsedPdfPayload = parsed;
+      renderPdfPreview();
+      statusEl.textContent = `✅ PDF leído: ${parsed.items.length} línea(s) detectadas.`;
+    } catch (err) {
+      statusEl.textContent = '❌ Error leyendo PDF: ' + err.message;
+    }
+  }
 
-      for (let i = 0; i < allLines.length; i++) {
-        const line = allLines[i];
-        const m = line.match(itemRegexOrion) || line.match(itemRegexTaxxa);
-        if (m) {
-          items.push({
-            linea: Number(m[1]),
-            codigo: m[2].trim(),
-            descripcion: m[3].trim(),
-            unidad: m[4].trim().toUpperCase(),
-            cantidad: Number(m[5].replace(',', '.'))
-          });
-        } else if (items.length > 0 && !stopWordsRegex.test(line) && !/^\d+\s+\d{6,10}/.test(line)) {
-          // Continuación de descripción multilínea (ej. LSL30300WH CIGLA-DRITE)
-          if (i > 0 && (itemRegexOrion.test(allLines[i - 1]) || itemRegexTaxxa.test(allLines[i - 1])) && line.length < 60 && !line.includes('$')) {
-            items[items.length - 1].descripcion += ' ' + line;
+  async function readInvoiceFromImage(file) {
+    const statusEl = document.getElementById('pdfStatus');
+    const wrap = document.getElementById('ocrPreviewWrap');
+    const imgEl = document.getElementById('ocrPreviewImg');
+
+    if (wrap && imgEl) {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        imgEl.src = e.target.result;
+        wrap.style.display = 'block';
+      };
+      reader.readAsDataURL(file);
+    }
+
+    if (!window.Tesseract) {
+      statusEl.textContent = '❌ El motor OCR (Tesseract.js) no cargó. Recarga la página o sube el PDF.';
+      return;
+    }
+
+    statusEl.textContent = '⏳ Reconociendo texto de la imagen (OCR)... 0%';
+    try {
+      const result = await Tesseract.recognize(file, 'spa+eng', {
+        logger: (m) => {
+          if (m.status === 'recognizing text' && typeof m.progress === 'number') {
+            statusEl.textContent = `⏳ Reconociendo texto de la imagen (OCR)... ${Math.round(m.progress * 100)}%`;
+          }
+        }
+      });
+
+      const rawText = (result && result.data && result.data.text) ? result.data.text : '';
+      const allLines = rawText
+        .split(/\r?\n/)
+        .map((l) => l.replace(/\s+/g, ' ').trim())
+        .filter(Boolean);
+
+      const parsed = parseInvoiceLines(allLines, true);
+      APP.parsedPdfPayload = parsed;
+      renderPdfPreview();
+
+      if (parsed.items.length === 0) {
+        statusEl.textContent = '⚠️ OCR completado pero no se detectaron códigos automáticamente. Puedes agregar las líneas manualmente abajo o tomar una foto más nítida.';
+      } else {
+        statusEl.textContent = `✅ Imagen leída por OCR: ${parsed.items.length} línea(s) detectadas. Revisa los códigos y cantidades antes de enviar.`;
+      }
+    } catch (err) {
+      statusEl.textContent = '❌ Error en OCR: ' + err.message;
+    }
+  }
+
+  function parseInvoiceLines(allLines, isOcr) {
+    const fullText = allLines.join('\n');
+    const numMatch = fullText.match(/No\.?\s*([A-Z]{2,6}\s*\d{2,10})/i) || fullText.match(/\b(FECL\d+|FV\d+|FAC\d+)\b/i);
+    const fechaMatch = fullText.match(/(\d{4}-\d{2}-\d{2})/) || fullText.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+    const clienteMatch = fullText.match(/(?:Cliente|Comprador|Señor(?:es)?)\s*:?\s*(.+?)(?:\s+Código:|\s+NIT|\n|$)/i);
+    const vendedorMatch = fullText.match(/Vendedor\s*:?\s*(.+?)(?:\s+Pedido|\n|$)/i);
+
+    let fechaStr = new Date().toISOString().slice(0, 10);
+    if (fechaMatch) {
+      if (fechaMatch[3]) {
+        fechaStr = `${fechaMatch[3]}-${fechaMatch[2]}-${fechaMatch[1]}`;
+      } else {
+        fechaStr = fechaMatch[1];
+      }
+    }
+
+    const mapCat = {};
+    ((APP.state && APP.state.catalogo) || []).forEach((c) => {
+      mapCat[String(c.codigo).padStart(8, '0')] = c;
+    });
+
+    const items = [];
+    const itemRegexOrion = /^(\d+)\s+(\d{6,10})\s+(.+?)\s+(UND|CJ|MTR|PAR|ROL|KIT|PZA|SET|GLB|KG|LT|NAR)\s+(\d+(?:[.,]\d+)?)\s+\$/i;
+    const itemRegexTaxxa = /^(\d+)\s+(\d{6,10})\s+(.+?)\s+[\d.,]+\s+(UND|CJ|MTR|PAR|ROL|KIT|PZA|SET|GLB|KG|LT|NAR)\s+(\d+(?:[.,]\d+)?)\s+[\d.,]+%/i;
+    const itemRegexOcrLoose = /^(?:(\d{1,3})\s+)?([0-9OoIl]{6,10})\s+(.+?)(?:\s+(UND|CJ|MTR|PAR|ROL|KIT|PZA|SET|GLB|KG|LT|NAR))?\s+(\d+(?:[.,]\d+)?)(?:\s+[\$\d.,%]+)?$/i;
+    const stopWordsRegex = /^(Pasados|Impresa|Autorizaci|SUBTOTAL|\*\*\*|CUFE|Valor en Letras|TOTAL)/i;
+
+    for (let i = 0; i < allLines.length; i++) {
+      const line = allLines[i];
+      const mStrict = line.match(itemRegexOrion) || line.match(itemRegexTaxxa);
+      if (mStrict) {
+        items.push({
+          linea: Number(mStrict[1]),
+          codigo: mStrict[2].trim(),
+          descripcion: mStrict[3].trim(),
+          unidad: mStrict[4].trim().toUpperCase(),
+          cantidad: Number(mStrict[5].replace(',', '.')) || 1
+        });
+        continue;
+      }
+
+      if (isOcr && !stopWordsRegex.test(line)) {
+        const mLoose = line.match(itemRegexOcrLoose);
+        if (mLoose) {
+          const cleanCode = mLoose[2].replace(/[Oo]/g, '0').replace(/[Il]/g, '1').trim();
+          const padded = /^\d+$/.test(cleanCode) && cleanCode.length < 8 ? cleanCode.padStart(8, '0') : cleanCode;
+          const catMatch = mapCat[padded];
+          const cantVal = Number(String(mLoose[5] || '1').replace(',', '.'));
+          if (cleanCode.length >= 6 && /^\d+$/.test(cleanCode) && cantVal > 0 && cantVal < 10000) {
+            items.push({
+              linea: mLoose[1] ? Number(mLoose[1]) : (items.length + 1),
+              codigo: padded,
+              descripcion: (catMatch && catMatch.descripcion) ? catMatch.descripcion : mLoose[3].trim(),
+              unidad: (mLoose[4] || 'UND').trim().toUpperCase(),
+              cantidad: cantVal
+            });
+            continue;
+          }
+        }
+        // Segundo intento OCR: buscar cualquier código de 8 dígitos presente en la línea
+        const codeHits = line.match(/\b([0-9Oo]{8})\b/);
+        if (codeHits) {
+          const cNorm = codeHits[1].replace(/[Oo]/g, '0');
+          const catMatch = mapCat[cNorm];
+          if (catMatch) {
+            const afterCode = line.slice(line.indexOf(codeHits[1]) + 8).trim();
+            const qtyM = afterCode.match(/(?:UND|CJ|MTR|PAR|ROL|KIT|PZA|SET|GLB|KG|LT|NAR)\s+(\d+(?:[.,]\d+)?)/i) ||
+                         afterCode.match(/\b(\d{1,3})\b/);
+            items.push({
+              linea: items.length + 1,
+              codigo: cNorm,
+              descripcion: catMatch.descripcion || afterCode || 'Producto',
+              unidad: 'UND',
+              cantidad: qtyM ? (Number(qtyM[1].replace(',', '.')) || 1) : 1
+            });
+            continue;
           }
         }
       }
 
-      if (items.length === 0) {
-        statusEl.textContent = '❌ No se detectaron líneas de ítems en el PDF. Verifica que sea el PDF digital de Orión PLUS.';
-        return;
+      if (!isOcr && items.length > 0 && !stopWordsRegex.test(line) && !/^\d+\s+\d{6,10}/.test(line)) {
+        if (i > 0 && (itemRegexOrion.test(allLines[i - 1]) || itemRegexTaxxa.test(allLines[i - 1])) && line.length < 60 && !line.includes('$')) {
+          items[items.length - 1].descripcion += ' ' + line;
+        }
       }
-
-      APP.parsedPdfPayload = {
-        numeroFactura: numMatch ? numMatch[1].toUpperCase() : 'SIN-NUMERO',
-        fechaFactura: fechaMatch ? fechaMatch[1] : new Date().toISOString().slice(0, 10),
-        cliente: clienteMatch ? clienteMatch[1].trim() : 'CLIENTE GENERAL',
-        vendedor: vendedorMatch ? vendedorMatch[1].trim() : '',
-        items: items
-      };
-
-      renderPdfPreview();
-      statusEl.textContent = `✅ PDF leído: ${items.length} líneas detectadas.`;
-    } catch (err) {
-      statusEl.textContent = '❌ Error leyendo PDF: ' + err.message;
     }
+
+    return {
+      numeroFactura: numMatch ? numMatch[1].replace(/\s+/g, '').toUpperCase() : 'FAC-' + Date.now().toString().slice(-5),
+      fechaFactura: fechaStr,
+      cliente: clienteMatch ? clienteMatch[1].trim() : 'CLIENTE GENERAL',
+      vendedor: vendedorMatch ? vendedorMatch[1].trim() : '',
+      items: items
+    };
+  }
+
+  function syncPreviewHeaderFields() {
+    if (!APP.parsedPdfPayload) return;
+    APP.parsedPdfPayload.numeroFactura = (document.getElementById('prevFacturaNumInput').value || '').trim().toUpperCase();
+    APP.parsedPdfPayload.cliente = (document.getElementById('prevFacturaClienteInput').value || '').trim();
+    APP.parsedPdfPayload.fechaFactura = document.getElementById('prevFacturaFechaInput').value || new Date().toISOString().slice(0, 10);
+  }
+
+  function updatePreviewItemField(idx, field, value) {
+    if (!APP.parsedPdfPayload || !APP.parsedPdfPayload.items[idx]) return;
+    const it = APP.parsedPdfPayload.items[idx];
+    if (field === 'cantidad') {
+      it.cantidad = Math.max(0.01, Number(value) || 1);
+    } else if (field === 'codigo') {
+      const clean = String(value || '').trim();
+      it.codigo = /^\d+$/.test(clean) && clean.length < 8 ? clean.padStart(8, '0') : clean;
+      const cat = (APP.state.catalogo || []).find((c) => String(c.codigo).padStart(8, '0') === it.codigo);
+      if (cat && cat.descripcion && !it.descripcion) {
+        it.descripcion = cat.descripcion;
+      }
+      renderPdfPreview();
+      return;
+    } else {
+      it[field] = String(value || '').trim();
+    }
+  }
+
+  function removePreviewItem(idx) {
+    if (!APP.parsedPdfPayload) return;
+    APP.parsedPdfPayload.items.splice(idx, 1);
+    APP.parsedPdfPayload.items.forEach((it, i) => { it.linea = i + 1; });
+    renderPdfPreview();
+  }
+
+  function addManualPreviewItem() {
+    if (!APP.parsedPdfPayload) {
+      APP.parsedPdfPayload = {
+        numeroFactura: 'FAC-' + Date.now().toString().slice(-5),
+        fechaFactura: new Date().toISOString().slice(0, 10),
+        cliente: 'CLIENTE GENERAL',
+        vendedor: '',
+        items: []
+      };
+    }
+    APP.parsedPdfPayload.items.push({
+      linea: APP.parsedPdfPayload.items.length + 1,
+      codigo: '',
+      descripcion: '',
+      unidad: 'UND',
+      cantidad: 1
+    });
+    renderPdfPreview();
   }
 
   function renderPdfPreview() {
     const p = APP.parsedPdfPayload;
     if (!p) return;
     document.getElementById('pdfPreviewPanel').style.display = 'block';
-    document.getElementById('prevFacturaNum').textContent = `Factura ${p.numeroFactura}`;
-    document.getElementById('prevFacturaMeta').textContent = `Cliente: ${p.cliente} | Vendedor: ${p.vendedor} | Fecha: ${p.fechaFactura}`;
+    document.getElementById('prevFacturaNumInput').value = p.numeroFactura || '';
+    document.getElementById('prevFacturaClienteInput').value = p.cliente || '';
+    document.getElementById('prevFacturaFechaInput').value = p.fechaFactura || new Date().toISOString().slice(0, 10);
 
     const setIgn = new Set((APP.state.ignorados || []).map((x) => String(x.codigo).padStart(8, '0')));
     const mapCat = {};
@@ -1484,19 +1761,29 @@
       mapCat[String(c.codigo).padStart(8, '0')] = c;
     });
 
-    document.getElementById('pdfPreviewBody').innerHTML = p.items.map((it) => {
-      const cod = String(it.codigo).padStart(8, '0');
-      const ignorado = setIgn.has(cod);
-      const cat = mapCat[cod];
+    if (p.items.length === 0) {
+      document.getElementById('pdfPreviewBody').innerHTML = `
+        <tr><td colspan="8" style="text-align:center; color:var(--trello-muted); padding:14px;">
+          No hay líneas aún. Haz clic en <strong>➕ Agregar línea</strong> o sube otro archivo.
+        </td></tr>
+      `;
+      return;
+    }
+
+    document.getElementById('pdfPreviewBody').innerHTML = p.items.map((it, idx) => {
+      const cod = it.codigo ? String(it.codigo).padStart(8, '0') : '';
+      const ignorado = cod && setIgn.has(cod);
+      const cat = cod ? mapCat[cod] : null;
       return `
         <tr style="${ignorado ? 'opacity:0.45;' : ''}">
-          <td>${it.linea}</td>
-          <td><code>${escapeHtml(cod)}</code></td>
-          <td>${escapeHtml(it.descripcion)}</td>
-          <td>${escapeHtml(it.unidad)}</td>
-          <td><strong>${it.cantidad}</strong></td>
+          <td>${idx + 1}</td>
+          <td><input class="edit-cell-input" value="${escapeHtml(cod)}" onchange="updatePreviewItemField(${idx}, 'codigo', this.value)" placeholder="00000000"></td>
+          <td><input class="edit-cell-input" value="${escapeHtml(it.descripcion)}" onchange="updatePreviewItemField(${idx}, 'descripcion', this.value)" placeholder="Descripción"></td>
+          <td><input class="edit-cell-input" value="${escapeHtml(it.unidad || 'UND')}" onchange="updatePreviewItemField(${idx}, 'unidad', this.value)"></td>
+          <td><input type="number" step="any" min="0.01" class="edit-cell-input" value="${it.cantidad}" onchange="updatePreviewItemField(${idx}, 'cantidad', this.value)"></td>
           <td>${ignorado ? 'Omitido (No bodega)' : (cat && cat.piso ? `${pisoLabel(cat.piso)} (${escapeHtml(cat.nomenclatura)})` : '⚠️ Sin ubicación aún')}</td>
           <td>${ignorado ? 'Omitido' : (cat && cat.piso ? '✅ Listo' : '🟡 Sin ubic.')}</td>
+          <td><button type="button" class="btn btn-light btn-sm" onclick="removePreviewItem(${idx})" title="Quitar línea">🗑️</button></td>
         </tr>
       `;
     }).join('');
@@ -1504,6 +1791,13 @@
 
   function confirmarEnviarFactura() {
     if (!APP.parsedPdfPayload) return;
+    syncPreviewHeaderFields();
+    const validItems = (APP.parsedPdfPayload.items || []).filter((it) => String(it.codigo || '').trim() !== '');
+    if (validItems.length === 0) {
+      alert('Agrega al menos un ítem con código válido antes de enviar.');
+      return;
+    }
+    const payloadToSend = Object.assign({}, APP.parsedPdfPayload, { items: validItems });
     const btn = document.getElementById('btnEnviarFactura');
     btn.disabled = true;
     btn.textContent = '⏳ Enviando...';
@@ -1512,7 +1806,8 @@
         btn.disabled = false;
         btn.textContent = '🚀 Enviar a Bodega';
         document.getElementById('pdfPreviewPanel').style.display = 'none';
-        document.getElementById('pdfFileInput').value = '';
+        const wrap = document.getElementById('ocrPreviewWrap');
+        if (wrap) wrap.style.display = 'none';
         document.getElementById('pdfStatus').textContent = `🚀 Factura ${res.numeroFactura} enviada (${res.totalItems} ítems, ${res.omitidos} omitidos).`;
         APP.parsedPdfPayload = null;
         manualSync();
@@ -1523,7 +1818,7 @@
         btn.textContent = '🚀 Enviar a Bodega';
         alert('Error: ' + err.message);
       })
-      .crearFacturaDesdePDF(APP.parsedPdfPayload);
+      .crearFacturaDesdePDF(payloadToSend);
   }
 
   /* ================== DASHBOARD KPIS ================== */

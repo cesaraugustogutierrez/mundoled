@@ -6,7 +6,13 @@ function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('⚡ Mundo LED')
     .addItem('Inicializar / Verificar Hojas', 'ensureSheetsSetup')
+    .addItem('Dividir TODAS las estanterías (2 Niveles A-B × 5 Cols)', 'dividirTodas2x5Menu')
     .addToUi();
+}
+
+function dividirTodas2x5Menu() {
+  const res = dividirTodasEstanterias(2, 5, null);
+  SpreadsheetApp.getUi().alert('Listo: se actualizaron ' + res.updated + ' estanterías a 2 niveles (A, B) × 5 columnas.');
 }
 
 function doGet(e) {

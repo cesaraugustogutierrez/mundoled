@@ -541,13 +541,57 @@
         ${itemsListHtml}
       </div>
       <div style="margin-top:8px; display:flex; flex-direction:column; gap:6px;">
-        <input type="text" id="cellCodigosInput" class="search-input" style="min-width:0; width:100%;" placeholder="Códigos separados por coma (ej: 0125458, 02145525)">
-        <input type="text" id="cellDescInput" class="search-input" style="min-width:0; width:100%;" placeholder="Descripción (opcional si es 1 código)">
+        <input type="text" id="cellSearchCatalog" class="search-input" style="min-width:0; width:100%;" placeholder="🔍 Buscar producto importado (código o nombre)..." oninput="filterCellCatalogSearch('${baseNom}', '${targetNom}')">
+        <div id="cellSearchResults" style="max-height:130px; overflow-y:auto;"></div>
+        <hr style="border:none; border-top:1px solid #EBECF0; margin:4px 0;">
+        <input type="text" id="cellCodigosInput" class="search-input" style="min-width:0; width:100%;" placeholder="O escribe códigos nuevos (ej: 0125458, 02145525)">
+        <input type="text" id="cellDescInput" class="search-input" style="min-width:0; width:100%;" placeholder="Descripción (opcional si ya existe en catálogo)">
         <button class="btn btn-success btn-sm" onclick="assignCodesToSelectedCell('${baseNom}', '${targetNom}')">
           ➕ Asignar código(s) a ${escapeHtml(targetNom)}
         </button>
       </div>
     `;
+  }
+
+  function filterCellCatalogSearch(baseNom, targetNom) {
+    const q = (document.getElementById('cellSearchCatalog').value || '').trim().toLowerCase();
+    const resEl = document.getElementById('cellSearchResults');
+    if (!q) {
+      resEl.innerHTML = '';
+      return;
+    }
+    const matches = (APP.state.catalogo || [])
+      .filter((c) => String(c.codigo).toLowerCase().includes(q) || String(c.descripcion || '').toLowerCase().includes(q))
+      .slice(0, 12);
+
+    if (matches.length === 0) {
+      resEl.innerHTML = '<div style="font-size:11px; color:var(--trello-muted); padding:4px;">Sin coincidencias en catálogo.</div>';
+      return;
+    }
+    resEl.innerHTML = matches.map((c) => `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:4px; border-bottom:1px solid #EBECF0; font-size:11px;">
+        <span><code>${escapeHtml(c.codigo)}</code> ${escapeHtml(c.descripcion || '')} ${c.nomenclatura ? `<em>(${escapeHtml(c.nomenclatura)})</em>` : '<em style="color:#D29034;">(Sin ubicar)</em>'}</span>
+        <button class="btn btn-primary btn-sm" onclick="assignImportedCodeToCell('${escapeHtml(c.codigo)}', '${baseNom}', '${targetNom}')">+ Asignar</button>
+      </div>
+    `).join('');
+  }
+
+  function assignImportedCodeToCell(codigo, baseNom, targetNom) {
+    const rack = (APP.state.estanterias || []).find((r) => r.estanteria_id === EDITOR.selectedRackId);
+    if (!rack) return;
+    const catItem = (APP.state.catalogo || []).find((c) => String(c.codigo) === String(codigo));
+    if (catItem) {
+      catItem.piso = EDITOR.piso;
+      catItem.estanteria_id = rack.estanteria_id;
+      catItem.nomenclatura = targetNom;
+    }
+    setSyncStatus('Asignando...', '#F2D600');
+    google.script.run
+      .withSuccessHandler(() => {
+        setSyncStatus('Guardado ✓', '#61BD4F');
+        openCellPanel(baseNom, targetNom);
+      })
+      .asignarCodigosACasilla(EDITOR.piso, rack.estanteria_id, targetNom, [{ codigo: codigo, descripcion: catItem ? catItem.descripcion : '' }]);
   }
 
   function subdivideCellPrompt(baseNom) {
@@ -639,6 +683,37 @@
       .eliminarEstanteria(EDITOR.selectedRackId);
   }
 
+  function applyAllRacks2x5() {
+    if (!confirm('¿Aplicar 2 niveles (A, B) y 5 columnas (1..5) a TODAS las estanterías creadas?')) return;
+    (APP.state.estanterias || []).forEach((r) => {
+      r.filas = 2;
+      r.columnas = 5;
+    });
+    renderEditorCanvas();
+    if (EDITOR.selectedRackId) selectRack(EDITOR.selectedRackId);
+    setSyncStatus('Aplicando 2×5 a todas...', '#F2D600');
+    google.script.run
+      .withSuccessHandler((res) => {
+        setSyncStatus('Guardado ✓', '#61BD4F');
+        alert(`✅ Listo: ${res.updated} estanterías actualizadas a 2 niveles (A, B) × 5 columnas.`);
+      })
+      .withFailureHandler((err) => {
+        setSyncStatus('Error', '#EB5A46');
+        alert('Error: ' + err.message);
+      })
+      .dividirTodasEstanterias(2, 5, null);
+  }
+
+  function handleCatalogCsvFile(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      document.getElementById('bulkCatalogText').value = reader.result || '';
+    };
+    reader.readAsText(file);
+  }
+
   function importarLoteCatalogo() {
     const raw = document.getElementById('bulkCatalogText').value.trim();
     if (!raw) return;
@@ -648,12 +723,13 @@
       return {
         codigo: parts[0] || '',
         descripcion: parts[1] || '',
-        piso: parts[2] || EDITOR.piso,
+        piso: parts[2] || '',
         numero_lado: parts[3] || '',
         nivel: parts[4] || '',
         ubicacion: parts[5] || ''
       };
     });
+    setSyncStatus('Importando catálogo...', '#F2D600');
     google.script.run
       .withSuccessHandler((res) => {
         alert(`📥 Se importaron ${res.imported} productos al catálogo.`);

@@ -448,9 +448,19 @@ function guardarProductoCatalogo(item) {
       : [numLado, nivel, ubicacion].filter(Boolean).join('-');
 
     const nowIso = new Date().toISOString();
+    let existingRowNum = -1;
+    let existingDesc = '';
+    for (let r = 1; r < data.length; r++) {
+      if (normalizeCodigo(data[r][idx.codigo]) === codNorm) {
+        existingRowNum = r + 1;
+        existingDesc = String(data[r][idx.descripcion] || '').trim();
+        break;
+      }
+    }
+
     const rowValues = [
       codNorm,
-      String(item.descripcion || '').trim(),
+      String(item.descripcion || '').trim() || existingDesc,
       String(item.piso || (est ? est.piso : '')).trim(),
       String(item.estanteria_id || '').trim(),
       nivel,
@@ -459,15 +469,9 @@ function guardarProductoCatalogo(item) {
       nowIso
     ];
 
-    let found = false;
-    for (let r = 1; r < data.length; r++) {
-      if (normalizeCodigo(data[r][idx.codigo]) === codNorm) {
-        sheet.getRange(r + 1, 1, 1, rowValues.length).setValues([rowValues]);
-        found = true;
-        break;
-      }
-    }
-    if (!found) {
+    if (existingRowNum > 0) {
+      sheet.getRange(existingRowNum, 1, 1, rowValues.length).setValues([rowValues]);
+    } else {
       sheet.appendRow(rowValues);
     }
 
@@ -481,29 +485,114 @@ function guardarProductoCatalogo(item) {
 }
 
 /**
- * Importación masiva de catálogo desde texto/CSV (codigo, descripcion, piso, estanteria_numero_lado, nivel, ubicacion).
+ * Importación masiva rápida de catálogo desde CSV/Excel (2 o 6 columnas).
+ * Soporta importar solo (codigo, descripcion) para asignar ubicación luego en el editor.
  */
 function importarCatalogoLote(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return { ok: true, imported: 0 };
-  const estanterias = sheetToObjects(APP_CONFIG.SHEETS.ESTANTERIAS);
-  let count = 0;
-  rows.forEach((r) => {
-    if (!r.codigo) return;
-    const est = estanterias.find((e) =>
-      e.piso === r.piso && String(e.numero_lado).trim().toUpperCase() === String(r.numero_lado || '').trim().toUpperCase()
-    );
-    guardarProductoCatalogo({
-      codigo: r.codigo,
-      descripcion: r.descripcion || '',
-      piso: r.piso || '',
-      estanteria_id: est ? est.estanteria_id : '',
-      numero_lado: r.numero_lado || '',
-      nivel: r.nivel || '',
-      ubicacion: r.ubicacion || ''
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    ensureSheetsSetup();
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(APP_CONFIG.SHEETS.CATALOGO);
+    const data = sheet.getDataRange().getValues();
+    const idx = indexMap(data[0]);
+    const estanterias = sheetToObjects(APP_CONFIG.SHEETS.ESTANTERIAS);
+
+    const existingRowByCode = {};
+    for (let r = 1; r < data.length; r++) {
+      const c = normalizeCodigo(data[r][idx.codigo]);
+      if (c) existingRowByCode[c] = r;
+    }
+
+    const nowIso = new Date().toISOString();
+    const toAppend = [];
+    let count = 0;
+
+    rows.forEach((r) => {
+      const rawCod = String(r.codigo || '').trim();
+      if (!rawCod || /^(codigo|código|sku|id)$/i.test(rawCod)) return;
+      const codNorm = normalizeCodigo(rawCod);
+      const est = r.piso && r.numero_lado
+        ? estanterias.find((e) => e.piso === r.piso && String(e.numero_lado).trim().toUpperCase() === String(r.numero_lado).trim().toUpperCase())
+        : null;
+      const nivel = String(r.nivel || '').trim().toUpperCase();
+      const ubic = String(r.ubicacion || '').trim();
+      const nom = (r.numero_lado && nivel && ubic)
+        ? `${String(r.numero_lado).trim()}-${nivel}${ubic}`.toUpperCase()
+        : (r.nomenclatura ? String(r.nomenclatura).trim().toUpperCase() : '');
+
+      const exIdx = existingRowByCode[codNorm];
+      if (exIdx !== undefined) {
+        const cur = data[exIdx];
+        if (r.descripcion) cur[idx.descripcion] = String(r.descripcion).trim();
+        if (r.piso) cur[idx.piso] = String(r.piso).trim();
+        if (est) cur[idx.estanteria_id] = est.estanteria_id;
+        if (nivel) cur[idx.nivel] = nivel;
+        if (ubic) cur[idx.ubicacion] = ubic;
+        if (nom) cur[idx.nomenclatura] = nom;
+        cur[idx.actualizado_en] = nowIso;
+        data[exIdx] = cur;
+      } else {
+        const newRow = [
+          codNorm,
+          String(r.descripcion || '').trim(),
+          String(r.piso || (est ? est.piso : '')).trim(),
+          est ? est.estanteria_id : '',
+          nivel,
+          ubic,
+          nom,
+          nowIso
+        ];
+        toAppend.push(newRow);
+        existingRowByCode[codNorm] = -1; // evitar duplicado en mismo lote
+      }
+      count++;
     });
-    count++;
-  });
-  return { ok: true, imported: count };
+
+    if (data.length > 1) {
+      sheet.getRange(2, 1, data.length - 1, data[0].length).setValues(data.slice(1));
+    }
+    if (toAppend.length > 0) {
+      sheet.getRange(sheet.getLastRow() + 1, 1, toAppend.length, toAppend[0].length).setValues(toAppend);
+    }
+
+    return { ok: true, imported: count };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Aplica una división estándar (ej: 2 niveles A-B × 5 columnas) a todas las estanterías
+ * (o solo a un piso si se especifica).
+ */
+function dividirTodasEstanterias(filas, columnas, soloPiso) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    ensureSheetsSetup();
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(APP_CONFIG.SHEETS.ESTANTERIAS);
+    const data = sheet.getDataRange().getValues();
+    if (data.length < 2) return { ok: true, updated: 0 };
+    const idx = indexMap(data[0]);
+    const fVal = Math.max(1, Math.min(26, Number(filas || 2)));
+    const cVal = Math.max(1, Math.min(100, Number(columnas || 5)));
+    let count = 0;
+
+    for (let r = 1; r < data.length; r++) {
+      if (soloPiso && data[r][idx.piso] !== soloPiso) continue;
+      data[r][idx.filas] = fVal;
+      data[r][idx.columnas] = cVal;
+      count++;
+    }
+    sheet.getRange(2, 1, data.length - 1, data[0].length).setValues(data.slice(1));
+    return { ok: true, updated: count };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function actualizarItemsSinUbicacion(codNorm, piso, estanteriaId, nomenclatura) {

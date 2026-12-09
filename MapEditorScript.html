@@ -951,7 +951,7 @@
     });
 
     let html = `<div style="font-size:12px; font-weight:700; margin-bottom:4px;">Casillas de Est. ${escapeHtml(numEst)} (toca una casilla para asignar ítems o subdividir):</div>`;
-    html += `<div style="overflow-x:auto;"><div style="display:grid; grid-template-columns: repeat(${cols}, minmax(64px, 1fr)); gap:4px;">`;
+    html += `<div class="rack-fixed-grid" style="grid-template-columns: repeat(${cols}, minmax(0, 1fr));">`;
 
     for (let f = filas - 1; f >= 0; f--) {
       const letra = numToLetters(f);
@@ -968,16 +968,16 @@
             ondragover="onCellDragOver(event)"
             ondragleave="onCellDragLeave(event)"
             ondrop="onCellDropItem(event, '${nom}', '${nom}')"
-            style="padding:6px 4px; border-radius:6px; border:2px solid ${isSel ? '#0079BF' : '#DFE1E6'};
+            style="padding:5px 2px; min-width:0; overflow:hidden; border-radius:6px; border:2px solid ${isSel ? '#0079BF' : '#DFE1E6'};
                    background:${sub ? '#EAE6FF' : (totalItems > 0 ? '#E3FCEF' : '#fff')};
-                   cursor:pointer; font-size:11px; text-align:center; transition: transform 0.1s;">
-            <div style="font-weight:800;">${escapeHtml(nom)}</div>
-            <div style="font-size:10px; color:#5E6C84;">${sub ? '⊞ ' + sub.filas + '×' + sub.cols : (totalItems > 0 ? totalItems + ' ítems' : 'Vacía')}</div>
+                   cursor:pointer; font-size:clamp(9px, 2vw, 11px); text-align:center; transition: transform 0.1s;">
+            <div style="font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(nom)}</div>
+            <div style="font-size:9px; color:#5E6C84; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${sub ? '⊞ ' + sub.filas + '×' + sub.cols : (totalItems > 0 ? totalItems + ' ít.' : 'Vacía')}</div>
           </button>
         `;
       }
     }
-    html += `</div></div>`;
+    html += `</div>`;
     container.innerHTML = html;
   }
 
@@ -1007,7 +1007,7 @@
           <strong style="font-size:12px;">⊞ Sub-casillas de ${escapeHtml(baseNom)}</strong>
           <button class="btn btn-light btn-sm" onclick="removeCellSubdivision('${baseNom}')">Quitar subdivisión</button>
         </div>
-        <div style="display:grid; grid-template-columns: repeat(${sub.cols}, minmax(60px, 1fr)); gap:4px;">`;
+        <div class="rack-fixed-grid" style="grid-template-columns: repeat(${sub.cols}, minmax(0, 1fr));">`;
 
       for (let f = sub.filas - 1; f >= 0; f--) {
         const l = numToLetters(f);

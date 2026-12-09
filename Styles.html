@@ -519,15 +519,25 @@
     color: #BF2600;
   }
 
+  .rack-fixed-grid {
+    display: grid;
+    gap: 4px;
+    width: 100%;
+    overflow: hidden;
+  }
   .pick-cell-box {
-    padding: 7px 4px;
+    padding: 7px 2px;
+    min-width: 0;
     border-radius: 6px;
     border: 2px solid #DFE1E6;
     background: #F4F5F7;
     color: #7A869A;
-    font-size: 11px;
+    font-size: clamp(9px, 2.2vw, 11px);
     text-align: center;
     opacity: 0.6;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .pick-cell-box.target-cell {
     opacity: 1;
@@ -674,8 +684,86 @@
     border-top: 1px solid #DFE1E6;
   }
 
-  @media (max-width: 640px) {
-    .kanban-col { width: 86vw; min-width: 86vw; }
-    .topbar { padding: 8px 10px; }
+  @media (max-width: 680px) {
+    .topbar {
+      padding: 8px 10px;
+      gap: 6px;
+      position: static;
+    }
+    .brand {
+      font-size: 14px;
+    }
+    .nav-tabs {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 4px;
+      order: 3;
+    }
+    .nav-btn {
+      padding: 8px 4px;
+      font-size: 11px;
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .role-controls {
+      flex: 1;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+    .role-select {
+      font-size: 12px;
+      padding: 6px 8px;
+      max-width: 175px;
+    }
+    .sync-pill {
+      padding: 4px 6px;
+      font-size: 10px;
+    }
+    main {
+      padding: 8px;
+    }
+    .panel {
+      padding: 12px;
+      margin-bottom: 10px;
+    }
+    .search-input {
+      min-width: 0;
+      width: 100%;
+    }
+    .board-columns {
+      scroll-snap-type: x mandatory;
+      -webkit-overflow-scrolling: touch;
+      gap: 10px;
+    }
+    .kanban-col {
+      width: 86vw;
+      min-width: 86vw;
+      scroll-snap-align: start;
+      max-height: calc(100vh - 190px);
+    }
+    .floor-workspace {
+      gap: 10px;
+    }
+    .pick-action-row {
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .btn-lg-pick {
+      padding: 14px 10px;
+      font-size: 15px;
+      min-height: 50px;
+    }
+    .floor-invoices-grid {
+      grid-template-columns: 1fr;
+    }
+    .modal-backdrop {
+      padding: 10px 6px;
+    }
+    .modal-box {
+      padding: 12px;
+    }
   }
 </style>

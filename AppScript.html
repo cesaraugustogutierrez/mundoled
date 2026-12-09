@@ -285,7 +285,7 @@
       const rect = canvas.getBoundingClientRect();
       const px = ((evt.clientX - rect.left) / rect.width) * 2000;
       const py = ((evt.clientY - rect.top) / rect.height) * 2000;
-      const hitIdx = APP.currentFloorRoute.stops.findIndex((s) => Math.hypot(s.x - px, s.y - py) <= 56);
+      const hitIdx = APP.currentFloorRoute.stops.findIndex((s) => Math.hypot(s.x - px, s.y - py) <= 76);
       if (hitIdx >= 0) {
         APP.activeStopIdx = hitIdx;
         renderFloorWorkspace();
@@ -426,7 +426,7 @@
       <div style="font-size:11px; font-weight:700; color:var(--trello-muted); margin-bottom:6px;">
         Esquema de posiciones en ${escapeHtml(rack.etiqueta || 'Est. ' + numEst)} (casilla iluminada en verde):
       </div>
-      <div style="overflow-x:auto;"><div style="display:grid; grid-template-columns: repeat(${cols}, minmax(54px, 1fr)); gap:4px;">`;
+      <div class="rack-fixed-grid" style="grid-template-columns: repeat(${cols}, minmax(0, 1fr));">`;
 
     const activeSubParents = [];
     for (let f = filas - 1; f >= 0; f--) {
@@ -443,7 +443,7 @@
         html += `<div class="pick-cell-box ${cls}">${escapeHtml(baseNom)}</div>`;
       }
     }
-    html += `</div></div>`;
+    html += `</div>`;
 
     // Si la casilla objetivo está subdividida (ej: 3-A2-B3), mostrar también los cuadritos de la subdivisión iluminados
     activeSubParents.forEach((baseNom) => {
@@ -451,7 +451,7 @@
       if (!sub) return;
       html += `<div style="margin-top:8px; padding-top:6px; border-top:1px dashed #DFE1E6;">
         <div style="font-size:11px; font-weight:700; margin-bottom:4px;">Subdivisión dentro de ${escapeHtml(baseNom)}:</div>
-        <div style="display:grid; grid-template-columns: repeat(${sub.cols}, minmax(52px, 1fr)); gap:4px;">`;
+        <div class="rack-fixed-grid" style="grid-template-columns: repeat(${sub.cols}, minmax(0, 1fr));">`;
       for (let sf = sub.filas - 1; sf >= 0; sf--) {
         const sl = String.fromCharCode(65 + Math.min(25, sf));
         for (let sc = sub.cols; sc >= 1; sc--) {

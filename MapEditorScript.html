@@ -10,6 +10,7 @@
     piso: 'SOTANO',
     mode: 'SELECT', // SELECT | DRAW_RECT | SET_DOOR
     selectedRackId: null,
+    selectedRackIds: new Set(),
     selectedCellNom: null,
     isDrawing: false,
     dragAction: null, // null | 'MOVE' | 'RESIZE'
@@ -80,11 +81,15 @@
 
       const hit = ests.find((r) => pt.x >= r.x && pt.x <= r.x + r.width && pt.y >= r.y && pt.y <= r.y + r.height);
       if (hit) {
-        selectRack(hit.estanteria_id);
-        EDITOR.dragAction = 'MOVE';
-        EDITOR.dragOffsetX = pt.x - Number(hit.x);
-        EDITOR.dragOffsetY = pt.y - Number(hit.y);
-      } else {
+        if (e.shiftKey) {
+          toggleRackMultiSelect(hit.estanteria_id);
+        } else {
+          selectRack(hit.estanteria_id);
+          EDITOR.dragAction = 'MOVE';
+          EDITOR.dragOffsetX = pt.x - Number(hit.x);
+          EDITOR.dragOffsetY = pt.y - Number(hit.y);
+        }
+      } else if (!e.shiftKey) {
         selectRack(null);
       }
     });
@@ -122,7 +127,11 @@
         const rack = (APP.state.estanterias || []).find((r) => r.estanteria_id === EDITOR.selectedRackId);
         EDITOR.dragAction = null;
         if (rack) {
-          google.script.run.withSuccessHandler(() => manualSync()).guardarEstanteria(rack);
+          setSyncStatus('Guardando posición...', '#F2D600');
+          google.script.run
+            .withSuccessHandler(() => setSyncStatus('Modo Editor', '#0079BF'))
+            .withFailureHandler(() => setSyncStatus('Error al guardar', '#EB5A46'))
+            .guardarEstanteria(rack);
         }
         return;
       }
@@ -256,13 +265,87 @@
     document.getElementById('rackH').value = Math.round(Number(rack.height || 40));
   }
 
+  function toggleRackMultiSelect(estanteriaId) {
+    if (EDITOR.selectedRackIds.has(estanteriaId)) {
+      EDITOR.selectedRackIds.delete(estanteriaId);
+    } else {
+      EDITOR.selectedRackIds.add(estanteriaId);
+    }
+    if (EDITOR.selectedRackIds.size === 1) {
+      const onlyId = Array.from(EDITOR.selectedRackIds)[0];
+      selectRack(onlyId);
+      return;
+    }
+    EDITOR.selectedRackId = null;
+    document.getElementById('rackForm').style.display = 'none';
+    updateBatchRackPanel();
+    renderEditorCanvas();
+  }
+
+  function updateBatchRackPanel() {
+    const bp = document.getElementById('batchRackPanel');
+    const title = document.getElementById('batchRackTitle');
+    const infoEl = document.getElementById('selectedRackInfo');
+    if (EDITOR.selectedRackIds.size > 1) {
+      bp.style.display = 'block';
+      title.textContent = `✨ Edición en lote (${EDITOR.selectedRackIds.size} estanterías seleccionadas)`;
+      infoEl.textContent = 'Usa Shift + Clic para agregar o quitar estanterías de la selección.';
+    } else {
+      bp.style.display = 'none';
+    }
+  }
+
+  function applyBatchFrente() {
+    const ids = Array.from(EDITOR.selectedRackIds);
+    if (ids.length === 0) return;
+    const frenteDeg = Number(document.getElementById('batchFrente').value || 0);
+    const orient = (frenteDeg === 90 || frenteDeg === 270) ? 'V' : 'H';
+
+    ids.forEach((id) => {
+      const r = (APP.state.estanterias || []).find((x) => x.estanteria_id === id);
+      if (r) {
+        r.frente_deg = frenteDeg;
+        r.orientacion = orient;
+      }
+    });
+    renderEditorCanvas();
+    setSyncStatus(`Aplicando frente a ${ids.length} estanterías...`, '#F2D600');
+    google.script.run
+      .withSuccessHandler(() => setSyncStatus('Guardado ✓', '#61BD4F'))
+      .withFailureHandler(() => setSyncStatus('Error al guardar', '#EB5A46'))
+      .actualizarEstanteriasLote(ids, { frente_deg: frenteDeg });
+  }
+
+  function applyBatchDivision() {
+    const ids = Array.from(EDITOR.selectedRackIds);
+    if (ids.length === 0) return;
+    const filas = Math.max(1, Math.min(26, Number(document.getElementById('batchFilas').value || 1)));
+    const cols = Math.max(1, Math.min(100, Number(document.getElementById('batchCols').value || 1)));
+
+    ids.forEach((id) => {
+      const r = (APP.state.estanterias || []).find((x) => x.estanteria_id === id);
+      if (r) {
+        r.filas = filas;
+        r.columnas = cols;
+      }
+    });
+    renderEditorCanvas();
+    setSyncStatus(`Dividiendo ${ids.length} estanterías...`, '#F2D600');
+    google.script.run
+      .withSuccessHandler(() => setSyncStatus('Guardado ✓', '#61BD4F'))
+      .withFailureHandler(() => setSyncStatus('Error al guardar', '#EB5A46'))
+      .actualizarEstanteriasLote(ids, { filas: filas, columnas: cols });
+  }
+
   function selectRack(estanteriaId) {
     EDITOR.selectedRackId = estanteriaId;
+    EDITOR.selectedRackIds = estanteriaId ? new Set([estanteriaId]) : new Set();
     EDITOR.selectedCellNom = null;
+    updateBatchRackPanel();
     const infoEl = document.getElementById('selectedRackInfo');
     const formEl = document.getElementById('rackForm');
     if (!estanteriaId) {
-      infoEl.textContent = 'Selecciona un rectángulo en el mapa o dibuja uno nuevo.';
+      infoEl.innerHTML = 'Selecciona un rectángulo en el mapa (usa <strong>Shift + Clic</strong> para seleccionar varios).';
       formEl.style.display = 'none';
       renderEditorCanvas();
       return;
@@ -301,10 +384,13 @@
     rack.orientacion = orient;
 
     renderEditorCanvas();
+    setSyncStatus('Guardando...', '#F2D600');
     google.script.run
       .withSuccessHandler(() => {
-        manualSync();
-        setTimeout(() => selectRack(rack.estanteria_id), 600);
+        setSyncStatus('Guardado ✓', '#61BD4F');
+      })
+      .withFailureHandler(() => {
+        setSyncStatus('Error al guardar', '#EB5A46');
       })
       .guardarEstanteria(rack);
   }
@@ -317,15 +403,20 @@
     const frenteDeg = Number(document.getElementById('rackFrente').value || 0);
     const orient = (frenteDeg === 90 || frenteDeg === 270) ? 'V' : 'H';
 
+    rack.filas = filas;
+    rack.columnas = cols;
+    rack.orientacion = orient;
+    rack.frente_deg = frenteDeg;
+    renderRackCellsGrid(rack);
+    renderEditorCanvas();
+    setSyncStatus('Guardando división...', '#F2D600');
+
     google.script.run
       .withSuccessHandler(() => {
-        rack.filas = filas;
-        rack.columnas = cols;
-        rack.orientacion = orient;
-        rack.frente_deg = frenteDeg;
-        renderRackCellsGrid(rack);
-        renderEditorCanvas();
-        manualSync();
+        setSyncStatus('Guardado ✓', '#61BD4F');
+      })
+      .withFailureHandler(() => {
+        setSyncStatus('Error al guardar', '#EB5A46');
       })
       .guardarEstructuraEstanteria(rack.estanteria_id, filas, cols, orient, rack.subdivisiones_json || '{}', frenteDeg);
   }
@@ -612,7 +703,7 @@
       }
 
       ests.forEach((e) => {
-        const isSel = e.estanteria_id === EDITOR.selectedRackId;
+        const isSel = e.estanteria_id === EDITOR.selectedRackId || EDITOR.selectedRackIds.has(e.estanteria_id);
         const x = Number(e.x), y = Number(e.y), w = Number(e.width), h = Number(e.height);
         const frente = (e.frente_deg !== undefined && e.frente_deg !== '') ? Number(e.frente_deg) : (w >= h ? 0 : 90);
 

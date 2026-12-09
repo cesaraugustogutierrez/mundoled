@@ -276,6 +276,46 @@ function insertarEstanteriaIntermedia(piso, despuesDeNum, caras) {
 }
 
 /**
+ * Actualiza frente_deg (y opcionalmente filas/columnas) de varias estanterías en un solo lote.
+ */
+function actualizarEstanteriasLote(estanteriaIds, changes) {
+  if (!Array.isArray(estanteriaIds) || estanteriaIds.length === 0) return { ok: true, updated: 0 };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    ensureSheetsSetup();
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(APP_CONFIG.SHEETS.ESTANTERIAS);
+    const data = sheet.getDataRange().getValues();
+    const idx = indexMap(data[0]);
+    const idSet = new Set(estanteriaIds);
+    let count = 0;
+
+    for (let r = 1; r < data.length; r++) {
+      const row = data[r];
+      if (!idSet.has(row[idx.estanteria_id])) continue;
+
+      if (changes.frente_deg !== undefined) {
+        const fDeg = Number(changes.frente_deg);
+        row[idx.frente_deg] = fDeg;
+        row[idx.orientacion] = (fDeg === 90 || fDeg === 270) ? 'V' : 'H';
+      }
+      if (changes.filas !== undefined) {
+        row[idx.filas] = Math.max(1, Math.min(26, Number(changes.filas)));
+      }
+      if (changes.columnas !== undefined) {
+        row[idx.columnas] = Math.max(1, Math.min(100, Number(changes.columnas)));
+      }
+      sheet.getRange(r + 1, 1, 1, row.length).setValues([row]);
+      count++;
+    }
+    return { ok: true, updated: count };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
  * Actualiza filas (A..Z), columnas (1..100), orientación/frente y subdivisiones JSON de una estantería.
  */
 function guardarEstructuraEstanteria(estanteriaId, filas, columnas, orientacion, subdivisionesJson, frenteDeg) {

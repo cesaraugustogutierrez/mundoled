@@ -142,7 +142,24 @@
             <div class="panel" style="background:#FAFBFC; margin-bottom:12px;">
               <h3 style="margin-top:0;">📦 Asignar Ítems a Estantería</h3>
               <div id="selectedRackInfo" style="font-size:13px; color:var(--trello-muted); margin-bottom:8px;">
-                Selecciona un rectángulo en el mapa o dibuja uno nuevo.
+                Selecciona un rectángulo en el mapa (usa <strong>Shift + Clic</strong> para seleccionar varios).
+              </div>
+              <div id="batchRackPanel" style="display:none; background:#E6FCFF; border:1px solid #00B8D9; border-radius:8px; padding:10px; margin-bottom:10px;">
+                <div style="font-size:13px; font-weight:800; margin-bottom:6px;" id="batchRackTitle">0 estanterías seleccionadas</div>
+                <div style="display:flex; gap:6px; margin-bottom:6px;">
+                  <select id="batchFrente" class="search-input" style="min-width:0; flex:1;">
+                    <option value="0">0° — Frente hacia Abajo ↓</option>
+                    <option value="90">90° — Frente hacia Derecha →</option>
+                    <option value="180">180° — Frente hacia Arriba ↑</option>
+                    <option value="270">270° — Frente hacia Izquierda ←</option>
+                  </select>
+                  <button class="btn btn-primary btn-sm" onclick="applyBatchFrente()">Aplicar Frente</button>
+                </div>
+                <div style="display:grid; grid-template-columns: 1fr 1fr auto; gap:6px; align-items:end;">
+                  <label style="font-size:11px;">Niveles <input type="number" id="batchFilas" min="1" max="26" value="1" class="search-input" style="min-width:0; width:100%;"></label>
+                  <label style="font-size:11px;">Columnas <input type="number" id="batchCols" min="1" max="100" value="1" class="search-input" style="min-width:0; width:100%;"></label>
+                  <button class="btn btn-success btn-sm" onclick="applyBatchDivision()">Dividir Todas</button>
+                </div>
               </div>
               <div id="rackForm" style="display:none;">
                 <div style="display:flex; gap:6px; margin-bottom:8px;">

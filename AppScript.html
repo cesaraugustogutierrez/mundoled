@@ -7,6 +7,7 @@
   const APP = {
     state: null,
     role: 'ALL',
+    currentView: 'board',
     selectedFacturas: new Set(),
     activeModalFacturaId: null,
     parsedPdfPayload: null,
@@ -51,7 +52,11 @@
 
   function startPolling() {
     if (APP.pollTimer) clearInterval(APP.pollTimer);
-    APP.pollTimer = setInterval(manualSync, 8000);
+    APP.pollTimer = setInterval(() => {
+      if (APP.currentView === 'board') {
+        manualSync();
+      }
+    }, 8000);
   }
 
   function manualSync() {
@@ -85,14 +90,20 @@
   }
 
   function switchView(viewName) {
+    APP.currentView = viewName;
     document.querySelectorAll('.view-section').forEach((el) => el.classList.remove('active'));
     document.querySelectorAll('.nav-btn').forEach((el) => el.classList.remove('active'));
     document.getElementById('view-' + viewName).classList.add('active');
     const btn = document.querySelector('.nav-btn[data-view="' + viewName + '"]');
     if (btn) btn.classList.add('active');
 
+    if (viewName === 'board') {
+      manualSync();
+    } else if (viewName === 'editor') {
+      setSyncStatus('Modo Editor', '#0079BF');
+      if (typeof renderEditorCanvas === 'function') renderEditorCanvas();
+    }
     if (viewName === 'kpis') loadKPIs();
-    if (viewName === 'editor' && typeof renderEditorCanvas === 'function') renderEditorCanvas();
   }
 
   function onRoleChange() {

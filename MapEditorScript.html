@@ -134,16 +134,54 @@
       if (d && d.width > 25 && d.height > 25) {
         const defaultFrente = d.width >= d.height ? 0 : 90;
         const orient = (defaultFrente === 90 || defaultFrente === 270) ? 'V' : 'H';
+
+        // Calcular siguiente número localmente para dibujar continuo sin esperas
+        const pisoRacks = (APP.state.estanterias || []).filter((r) => r.piso === EDITOR.piso);
+        let maxN = 0;
+        pisoRacks.forEach((r) => {
+          const n = parseInt(r.numero_lado, 10);
+          if (!isNaN(n) && n > maxN) maxN = n;
+        });
+        const nextNum = String(maxN + 1);
+        const tempId = 'TMP_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+
+        const newRack = {
+          estanteria_id: tempId,
+          piso: EDITOR.piso,
+          numero_lado: nextNum,
+          etiqueta: 'Est. ' + nextNum,
+          x: d.x,
+          y: d.y,
+          width: d.width,
+          height: d.height,
+          filas: 1,
+          columnas: 1,
+          orientacion: orient,
+          frente_deg: defaultFrente,
+          subdivisiones_json: '{}'
+        };
+        if (!APP.state.estanterias) APP.state.estanterias = [];
+        APP.state.estanterias.push(newRack);
+        renderEditorCanvas();
+
+        setSyncStatus('Guardando Est. ' + nextNum + '...', '#F2D600');
         google.script.run
           .withSuccessHandler((res) => {
-            EDITOR.selectedRackId = res.estanteria_id;
-            EDITOR.selectedCellNom = null;
-            setEditorMode('SELECT');
-            manualSync();
-            setTimeout(() => selectRack(res.estanteria_id), 700);
+            newRack.estanteria_id = res.estanteria_id;
+            if (res.numero_lado) {
+              newRack.numero_lado = res.numero_lado;
+              newRack.etiqueta = 'Est. ' + res.numero_lado;
+            }
+            setSyncStatus('Modo Editor', '#0079BF');
+            renderEditorCanvas();
+          })
+          .withFailureHandler(() => {
+            setSyncStatus('Error al guardar', '#EB5A46');
           })
           .guardarEstanteria({
             piso: EDITOR.piso,
+            numero_lado: nextNum,
+            etiqueta: 'Est. ' + nextNum,
             x: d.x,
             y: d.y,
             width: d.width,
@@ -172,10 +210,24 @@
 
   function setEditorMode(mode) {
     EDITOR.mode = mode;
+    const btnSel = document.getElementById('modeSelectBtn');
+    const btnRect = document.getElementById('modeRectBtn');
+    const btnDoor = document.getElementById('modeDoorBtn');
+    [btnSel, btnRect, btnDoor].forEach((b) => { if (b) b.style.outline = 'none'; });
+
     const hint = document.getElementById('editorHint');
-    if (mode === 'SELECT') hint.textContent = 'Clic para seleccionar, arrastra para mover o usa la esquina verde para cambiar tamaño.';
-    if (mode === 'DRAW_RECT') hint.textContent = 'Arrastra sobre el plano para dibujar (se asigna el siguiente número automáticamente).';
-    if (mode === 'SET_DOOR') hint.textContent = 'Haz clic donde queda la puerta / zona de entrega del piso.';
+    if (mode === 'SELECT') {
+      if (btnSel) btnSel.style.outline = '3px solid #091E42';
+      hint.textContent = 'Clic para seleccionar, arrastra para mover o usa la esquina verde para cambiar tamaño.';
+    }
+    if (mode === 'DRAW_RECT') {
+      if (btnRect) btnRect.style.outline = '3px solid #091E42';
+      hint.textContent = 'Modo dibujo continuo activo: dibuja todas las estanterías seguidas sin salir.';
+    }
+    if (mode === 'SET_DOOR') {
+      if (btnDoor) btnDoor.style.outline = '3px solid #091E42';
+      hint.textContent = 'Haz clic donde queda la puerta / zona de entrega del piso.';
+    }
   }
 
   function openInsertIntermediatePrompt() {

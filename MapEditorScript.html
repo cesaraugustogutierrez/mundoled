@@ -12,6 +12,8 @@
     selectedRackId: null,
     selectedRackIds: new Set(),
     selectedCellNom: null,
+    showAllInPlanos: false,
+    draggedCodigo: null,
     isDrawing: false,
     dragAction: null, // null | 'MOVE' | 'RESIZE'
     dragOffsetX: 0,
@@ -205,9 +207,319 @@
       renderEditorCanvas();
     });
 
+    // Restaurar piso guardado o elegir automáticamente el primer piso que ya tenga plano o estanterías
+    const savedEditorPiso = localStorage.getItem('mundoled_editor_piso');
+    const validPisos = ['SOTANO', 'PISO_1', 'PISO_2', 'PISO_3', 'PISO_4', 'PISO_5'];
+    if (savedEditorPiso && validPisos.includes(savedEditorPiso)) {
+      EDITOR.piso = savedEditorPiso;
+    } else if (APP.state) {
+      const sotanoHasData = (APP.state.estanterias || []).some((e) => e.piso === 'SOTANO') ||
+                            (APP.state.planos || []).some((p) => p.piso === 'SOTANO' && p.drive_file_id);
+      if (!sotanoHasData) {
+        const firstWithData = validPisos.find((pid) =>
+          (APP.state.estanterias || []).some((e) => e.piso === pid) ||
+          (APP.state.planos || []).some((p) => p.piso === pid && p.drive_file_id)
+        );
+        if (firstWithData) EDITOR.piso = firstWithData;
+      }
+    }
+    const pisoSel = document.getElementById('editorPisoSelect');
+    if (pisoSel) pisoSel.value = EDITOR.piso;
+
+    updateEditorFloorOptions();
     setEditorMode('SELECT');
     renderEditorCanvas();
+    renderPlanosDraggableCatalog();
     renderCatalogInventoryTable();
+  }
+
+  function updateEditorFloorOptions() {
+    const sel = document.getElementById('editorPisoSelect');
+    if (!sel || !APP.state) return;
+    const baseNames = {
+      SOTANO: 'Sótano (Almacén)',
+      PISO_1: 'Piso 1 (Sala de Ventas)',
+      PISO_2: 'Piso 2 (Exhibición)',
+      PISO_3: 'Piso 3 (Bodega)',
+      PISO_4: 'Piso 4 (Bodega)',
+      PISO_5: 'Piso 5 (Bodega)'
+    };
+    Array.from(sel.options).forEach((opt) => {
+      const pid = opt.value;
+      const nEst = (APP.state.estanterias || []).filter((e) => e.piso === pid).length;
+      const hasPlano = (APP.state.planos || []).some((p) => p.piso === pid && p.drive_file_id);
+      opt.textContent = `${baseNames[pid] || pid} (${nEst} est.${hasPlano ? ' • Plano ✓' : ''})`;
+    });
+  }
+
+  /* ================== CATÁLOGO EN PLANOS (DRAG & DROP) ================== */
+  function toggleShowAllInventoryInPlanos() {
+    EDITOR.showAllInPlanos = !EDITOR.showAllInPlanos;
+    const btn = document.getElementById('toggleAllInvInPlanosBtn');
+    const title = document.getElementById('planosCatalogTitle');
+    if (EDITOR.showAllInPlanos) {
+      if (btn) {
+        btn.textContent = '📍 Ver Solo Este Piso';
+        btn.className = 'btn btn-warning btn-sm';
+      }
+      if (title) title.textContent = '🌐 Todo el Inventario (arrastra a una estantería o cuadrito de posición)';
+    } else {
+      if (btn) {
+        btn.textContent = '🌐 Ver Todo el Inventario';
+        btn.className = 'btn btn-primary btn-sm';
+      }
+      if (title) title.textContent = '🧲 Ítems asignados a ' + pisoLabel(EDITOR.piso);
+    }
+    renderPlanosDraggableCatalog();
+  }
+
+  function renderPlanosDraggableCatalog() {
+    const grid = document.getElementById('planosDraggableGrid');
+    const title = document.getElementById('planosCatalogTitle');
+    if (!grid || !APP.state) return;
+    if (!EDITOR.showAllInPlanos && title) {
+      title.textContent = '🧲 Ítems asignados a ' + pisoLabel(EDITOR.piso);
+    }
+
+    const q = ((document.getElementById('planosItemSearch') || {}).value || '').trim().toLowerCase();
+    const all = APP.state.catalogo || [];
+
+    let list = EDITOR.showAllInPlanos
+      ? all.slice()
+      : all.filter((c) => c.piso === EDITOR.piso);
+
+    if (q) {
+      list = list.filter((c) =>
+        String(c.codigo).toLowerCase().includes(q) ||
+        String(c.descripcion || '').toLowerCase().includes(q) ||
+        String(c.nomenclatura || '').toLowerCase().includes(q)
+      );
+    }
+
+    // Ordenar: sin ubicar primero cuando se ve todo el inventario
+    if (EDITOR.showAllInPlanos) {
+      list.sort((a, b) => {
+        const aLoc = Boolean(a.piso && a.nomenclatura) ? 1 : 0;
+        const bLoc = Boolean(b.piso && b.nomenclatura) ? 1 : 0;
+        return aLoc - bLoc;
+      });
+    }
+
+    if (list.length === 0) {
+      grid.innerHTML = `<div style="grid-column: 1 / -1; color:var(--trello-muted); font-size:13px; padding:12px;">
+        ${EDITOR.showAllInPlanos
+          ? 'No hay productos en el inventario aún. Impórtalos o créalos en la pestaña 📦 Catálogo.'
+          : 'No hay ítems asignados a ' + pisoLabel(EDITOR.piso) + ' aún. Haz clic en "🌐 Ver Todo el Inventario" para arrastrar productos a este piso.'}
+      </div>`;
+      return;
+    }
+
+    grid.innerHTML = list.slice(0, 200).map((c) => {
+      const hasLoc = Boolean(c.piso && c.nomenclatura);
+      return `
+        <div class="drag-item-card ${hasLoc ? '' : 'unlocated'}"
+          draggable="true"
+          ondragstart="onCatalogItemDragStart(event, '${escapeHtml(c.codigo)}')"
+          onclick="${c.estanteria_id && c.piso === EDITOR.piso ? `selectRack('${c.estanteria_id}')` : ''}">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+            <code style="font-weight:800; font-size:12px;">${escapeHtml(c.codigo)}</code>
+            ${hasLoc
+              ? `<span class="label-pill lbl-${c.piso}">${pisoLabel(c.piso)} • ${escapeHtml(c.nomenclatura)}</span>`
+              : `<span class="label-pill lbl-SIN">Sin ubicar</span>`}
+          </div>
+          <div style="font-size:12px; margin-top:4px; color:var(--trello-text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(c.descripcion || '')}">
+            ${escapeHtml(c.descripcion || 'Sin descripción')}
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function onCatalogItemDragStart(evt, codigo) {
+    EDITOR.draggedCodigo = String(codigo);
+    if (evt.dataTransfer) {
+      evt.dataTransfer.setData('text/plain', String(codigo));
+      evt.dataTransfer.effectAllowed = 'move';
+    }
+  }
+
+  function onCellDragOver(evt) {
+    evt.preventDefault();
+    if (evt.dataTransfer) evt.dataTransfer.dropEffect = 'move';
+    evt.currentTarget.classList.add('drop-hover');
+  }
+
+  function onCellDragLeave(evt) {
+    evt.currentTarget.classList.remove('drop-hover');
+  }
+
+  function onCellDropItem(evt, targetNom, baseNomOpt) {
+    evt.preventDefault();
+    evt.stopPropagation();
+    evt.currentTarget.classList.remove('drop-hover');
+    const codigo = (evt.dataTransfer && evt.dataTransfer.getData('text/plain')) || EDITOR.draggedCodigo;
+    if (!codigo || !EDITOR.selectedRackId) return;
+    assignDraggedCodeToRackNom(codigo, EDITOR.selectedRackId, targetNom, baseNomOpt || targetNom);
+  }
+
+  function onCanvasDragOver(evt) {
+    evt.preventDefault();
+    if (evt.dataTransfer) evt.dataTransfer.dropEffect = 'move';
+    document.getElementById('editorMapViewport').classList.add('drop-hover');
+  }
+
+  function onCanvasDragLeave(evt) {
+    document.getElementById('editorMapViewport').classList.remove('drop-hover');
+  }
+
+  function onCanvasDropItem(evt) {
+    evt.preventDefault();
+    document.getElementById('editorMapViewport').classList.remove('drop-hover');
+    const codigo = (evt.dataTransfer && evt.dataTransfer.getData('text/plain')) || EDITOR.draggedCodigo;
+    if (!codigo) return;
+
+    const canvas = document.getElementById('editorCanvas');
+    const rect = canvas.getBoundingClientRect();
+    const ptX = Math.round(((evt.clientX - rect.left) / rect.width) * 2000);
+    const ptY = Math.round(((evt.clientY - rect.top) / rect.height) * 2000);
+
+    const ests = (APP.state.estanterias || []).filter((r) => r.piso === EDITOR.piso);
+    const hit = ests.find((r) => ptX >= r.x && ptX <= Number(r.x) + Number(r.width) && ptY >= r.y && ptY <= Number(r.y) + Number(r.height));
+    if (!hit) {
+      alert('Suelta el ítem encima de una estantería dibujada en el plano (o sobre su cuadrito de posición a la derecha).');
+      return;
+    }
+
+    selectRack(hit.estanteria_id);
+    const colNum = detectColumnInRackAtPoint(hit, ptX, ptY);
+    const filas = Math.max(1, Number(hit.filas || 1));
+    const numEst = String(hit.numero_lado || '1').trim();
+
+    if (filas === 1) {
+      const nom = `${numEst}-A${colNum}`.toUpperCase();
+      assignDraggedCodeToRackNom(codigo, hit.estanteria_id, nom, nom);
+    } else {
+      // Mostrar selector rápido de nivel A..Z justo debajo del mapa
+      const banner = document.getElementById('canvasDropLevelBanner');
+      let btns = '';
+      for (let f = 0; f < filas; f++) {
+        const letra = numToLetters(f);
+        const nom = `${numEst}-${letra}${colNum}`.toUpperCase();
+        btns += `<button class="btn btn-success btn-sm" onclick="confirmCanvasDropLevel('${escapeHtml(codigo)}', '${hit.estanteria_id}', '${nom}')">Nivel ${letra} (${nom})</button> `;
+      }
+      banner.style.display = 'block';
+      banner.innerHTML = `
+        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
+          <span style="font-size:13px;">📍 Ubicar <strong>${escapeHtml(codigo)}</strong> en <strong>Est. ${escapeHtml(numEst)} (Columna ${colNum})</strong> — elige nivel:</span>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            ${btns}
+            <button class="btn btn-light btn-sm" onclick="document.getElementById('canvasDropLevelBanner').style.display='none'">Cancelar</button>
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  function confirmCanvasDropLevel(codigo, rackId, nom) {
+    document.getElementById('canvasDropLevelBanner').style.display = 'none';
+    assignDraggedCodeToRackNom(codigo, rackId, nom, nom);
+  }
+
+  function detectColumnInRackAtPoint(est, ptX, ptY) {
+    const cols = Math.max(1, Number(est.columnas || 1));
+    if (cols === 1) return 1;
+    const x = Number(est.x), y = Number(est.y), w = Number(est.width), h = Number(est.height);
+    const frente = (est.frente_deg !== undefined && est.frente_deg !== '') ? Number(est.frente_deg) : (w >= h ? 0 : 90);
+    let col = 1;
+    if (frente === 0) {
+      const relFromRight = Math.max(0, Math.min(w - 1, (x + w) - ptX));
+      col = Math.floor((relFromRight / w) * cols) + 1;
+    } else if (frente === 180) {
+      const relFromLeft = Math.max(0, Math.min(w - 1, ptX - x));
+      col = Math.floor((relFromLeft / w) * cols) + 1;
+    } else if (frente === 90) {
+      const relFromTop = Math.max(0, Math.min(h - 1, ptY - y));
+      col = Math.floor((relFromTop / h) * cols) + 1;
+    } else {
+      const relFromBottom = Math.max(0, Math.min(h - 1, (y + h) - ptY));
+      col = Math.floor((relFromBottom / h) * cols) + 1;
+    }
+    return Math.max(1, Math.min(cols, col));
+  }
+
+  function assignDraggedCodeToRackNom(codigo, rackId, targetNom, baseNom) {
+    const rack = (APP.state.estanterias || []).find((r) => r.estanteria_id === rackId);
+    if (!rack) return;
+    let catItem = (APP.state.catalogo || []).find((c) => String(c.codigo) === String(codigo));
+    if (!catItem) {
+      catItem = { codigo: codigo, descripcion: '', piso: rack.piso, estanteria_id: rackId, nomenclatura: targetNom };
+      APP.state.catalogo.push(catItem);
+    } else {
+      catItem.piso = rack.piso;
+      catItem.estanteria_id = rackId;
+      catItem.nomenclatura = targetNom;
+    }
+
+    renderRackCellsGrid(rack);
+    openCellPanel(baseNom || targetNom.split('-').slice(0, 2).join('-'), targetNom);
+    renderPlanosDraggableCatalog();
+    renderCatalogInventoryTable();
+
+    setSyncStatus(`Asignando ${codigo} → ${targetNom}...`, '#F2D600');
+    google.script.run
+      .withSuccessHandler(() => setSyncStatus('Guardado ✓', '#61BD4F'))
+      .withFailureHandler((err) => {
+        setSyncStatus('Error', '#EB5A46');
+        alert('Error guardando asignación: ' + err.message);
+      })
+      .asignarCodigosACasilla(rack.piso, rackId, targetNom, [{ codigo: codigo, descripcion: catItem.descripcion || '' }]);
+  }
+
+  /* ================== PESTAÑA CATÁLOGO GENERAL ================== */
+  function buildAllPositionsForRack(rack) {
+    if (!rack) return [];
+    const filas = Math.max(1, Number(rack.filas || 1));
+    const cols = Math.max(1, Number(rack.columnas || 1));
+    const numEst = String(rack.numero_lado || '').trim();
+    const subs = parseSubdivisiones(rack);
+    const list = [];
+    for (let f = 0; f < filas; f++) {
+      const letra = numToLetters(f);
+      for (let c = 1; c <= cols; c++) {
+        const base = `${numEst}-${letra}${c}`.toUpperCase();
+        const sub = subs[base];
+        if (sub) {
+          for (let sf = 0; sf < sub.filas; sf++) {
+            const sl = numToLetters(sf);
+            for (let sc = 1; sc <= sub.cols; sc++) {
+              list.push(`${base}-${sl}${sc}`.toUpperCase());
+            }
+          }
+        } else {
+          list.push(base);
+        }
+      }
+    }
+    return list;
+  }
+
+  function createManualCatalogItem() {
+    const cod = (document.getElementById('newManualCode').value || '').trim();
+    const desc = (document.getElementById('newManualDesc').value || '').trim();
+    if (!cod) {
+      alert('Ingresa el código del ítem.');
+      return;
+    }
+    setSyncStatus('Creando producto...', '#F2D600');
+    google.script.run
+      .withSuccessHandler((res) => {
+        document.getElementById('newManualCode').value = '';
+        document.getElementById('newManualDesc').value = '';
+        setSyncStatus('Guardado ✓', '#61BD4F');
+        manualSync();
+      })
+      .withFailureHandler((err) => alert('Error: ' + err.message))
+      .guardarProductoCatalogo({ codigo: cod, descripcion: desc, piso: '', estanteria_id: '', nomenclatura: '' });
   }
 
   function renderCatalogInventoryTable() {
@@ -222,8 +534,8 @@
       summaryEl.textContent = `Total: ${all.length} productos | ✅ Ubicados: ${ubicados} | 🟡 Sin ubicar: ${sinUbicar}`;
     }
 
-    const q = (document.getElementById('catalogFilterText').value || '').trim().toLowerCase();
-    const pFilter = document.getElementById('catalogFilterPiso').value;
+    const q = ((document.getElementById('catalogFilterText') || {}).value || '').trim().toLowerCase();
+    const pFilter = ((document.getElementById('catalogFilterPiso') || {}).value) || 'ALL';
 
     const filtered = all.filter((c) => {
       const hasLoc = Boolean(c.piso && c.nomenclatura);
@@ -240,17 +552,44 @@
       return;
     }
 
-    tbody.innerHTML = filtered.slice(0, 300).map((c) => {
-      const hasLoc = Boolean(c.piso && c.nomenclatura);
+    const pisosOpts = [
+      { id: '', label: '— Sin piso —' },
+      { id: 'SOTANO', label: 'Sótano' },
+      { id: 'PISO_1', label: 'Piso 1' },
+      { id: 'PISO_2', label: 'Piso 2' },
+      { id: 'PISO_3', label: 'Piso 3' },
+      { id: 'PISO_4', label: 'Piso 4' },
+      { id: 'PISO_5', label: 'Piso 5' }
+    ];
+
+    tbody.innerHTML = filtered.slice(0, 250).map((c) => {
+      const racksPiso = c.piso ? (APP.state.estanterias || []).filter((e) => e.piso === c.piso) : [];
+      const curRack = racksPiso.find((e) => e.estanteria_id === c.estanteria_id) || null;
+      const posList = curRack ? buildAllPositionsForRack(curRack) : [];
+
       return `
         <tr>
           <td><code>${escapeHtml(c.codigo)}</code></td>
           <td>${escapeHtml(c.descripcion || '')}</td>
-          <td>${c.piso ? `<span class="label-pill lbl-${c.piso}">${pisoLabel(c.piso)}</span>` : '<span class="label-pill lbl-SIN">Sin piso</span>'}</td>
-          <td><strong>${escapeHtml(c.nomenclatura || '—')}</strong></td>
-          <td>${hasLoc ? '✅ Ubicado' : '🟡 Pendiente'}</td>
+          <td>
+            <select class="search-input" style="min-width:110px; padding:4px 6px;" onchange="onCatRowPisoChange('${escapeHtml(c.codigo)}', this.value)">
+              ${pisosOpts.map((po) => `<option value="${po.id}" ${c.piso === po.id ? 'selected' : ''}>${po.label}</option>`).join('')}
+            </select>
+          </td>
+          <td>
+            <select class="search-input" style="min-width:110px; padding:4px 6px;" ${!c.piso ? 'disabled' : ''} onchange="onCatRowRackChange('${escapeHtml(c.codigo)}', this.value)">
+              <option value="">— Estantería —</option>
+              ${racksPiso.map((rk) => `<option value="${rk.estanteria_id}" ${c.estanteria_id === rk.estanteria_id ? 'selected' : ''}>${escapeHtml(rk.etiqueta || 'Est. ' + rk.numero_lado)}</option>`).join('')}
+            </select>
+          </td>
+          <td>
+            <select class="search-input" style="min-width:110px; padding:4px 6px;" ${!curRack ? 'disabled' : ''} onchange="onCatRowPosChange('${escapeHtml(c.codigo)}', this.value)">
+              <option value="">— Posición —</option>
+              ${posList.map((pos) => `<option value="${pos}" ${String(c.nomenclatura).toUpperCase() === pos ? 'selected' : ''}>${pos}</option>`).join('')}
+            </select>
+          </td>
           <td style="white-space:nowrap;">
-            ${c.estanteria_id ? `<button class="btn btn-light btn-sm" onclick="jumpToRackFromTable('${c.piso}', '${c.estanteria_id}')">📍 Ver</button> ` : ''}
+            ${c.estanteria_id ? `<button class="btn btn-light btn-sm" onclick="jumpToRackFromTable('${c.piso}', '${c.estanteria_id}')">📍 Plano</button> ` : ''}
             <button class="btn btn-danger btn-sm" onclick="deleteCatalogRowFromTable('${escapeHtml(c.codigo)}')">🗑️</button>
           </td>
         </tr>
@@ -258,10 +597,51 @@
     }).join('');
   }
 
+  function onCatRowPisoChange(codigo, newPiso) {
+    const item = (APP.state.catalogo || []).find((c) => String(c.codigo) === String(codigo));
+    if (!item) return;
+    item.piso = newPiso;
+    item.estanteria_id = '';
+    item.nomenclatura = '';
+    renderCatalogInventoryTable();
+    if (!newPiso) {
+      google.script.run.guardarProductoCatalogo({ codigo: codigo, descripcion: item.descripcion, piso: '', estanteria_id: '', nomenclatura: '' });
+    }
+  }
+
+  function onCatRowRackChange(codigo, newRackId) {
+    const item = (APP.state.catalogo || []).find((c) => String(c.codigo) === String(codigo));
+    if (!item) return;
+    item.estanteria_id = newRackId;
+    const rack = (APP.state.estanterias || []).find((e) => e.estanteria_id === newRackId);
+    const positions = rack ? buildAllPositionsForRack(rack) : [];
+    item.nomenclatura = positions[0] || '';
+    renderCatalogInventoryTable();
+    if (rack && item.nomenclatura) {
+      setSyncStatus(`Asignando ${codigo} → ${item.nomenclatura}...`, '#F2D600');
+      google.script.run
+        .withSuccessHandler(() => setSyncStatus('Guardado ✓', '#61BD4F'))
+        .asignarCodigosACasilla(item.piso, newRackId, item.nomenclatura, [{ codigo: codigo, descripcion: item.descripcion }]);
+    }
+  }
+
+  function onCatRowPosChange(codigo, newNom) {
+    const item = (APP.state.catalogo || []).find((c) => String(c.codigo) === String(codigo));
+    if (!item || !item.estanteria_id || !newNom) return;
+    item.nomenclatura = newNom;
+    setSyncStatus(`Asignando ${codigo} → ${newNom}...`, '#F2D600');
+    google.script.run
+      .withSuccessHandler(() => setSyncStatus('Guardado ✓', '#61BD4F'))
+      .asignarCodigosACasilla(item.piso, item.estanteria_id, newNom, [{ codigo: codigo, descripcion: item.descripcion }]);
+  }
+
   function jumpToRackFromTable(piso, estanteriaId) {
+    switchView('editor');
     document.getElementById('editorPisoSelect').value = piso;
     EDITOR.piso = piso;
+    localStorage.setItem('mundoled_editor_piso', piso);
     selectRack(estanteriaId);
+    renderPlanosDraggableCatalog();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -269,15 +649,19 @@
     if (!confirm('¿Eliminar el código ' + codigo + ' del catálogo?')) return;
     APP.state.catalogo = (APP.state.catalogo || []).filter((c) => String(c.codigo) !== String(codigo));
     renderCatalogInventoryTable();
+    renderPlanosDraggableCatalog();
     google.script.run.eliminarCodigoCatalogo(codigo);
   }
 
   function onEditorPisoChange() {
     EDITOR.piso = document.getElementById('editorPisoSelect').value;
+    localStorage.setItem('mundoled_editor_piso', EDITOR.piso);
+    document.getElementById('canvasDropLevelBanner').style.display = 'none';
     EDITOR.selectedRackId = null;
     EDITOR.selectedCellNom = null;
     selectRack(null);
     renderEditorCanvas();
+    renderPlanosDraggableCatalog();
   }
 
   function setEditorMode(mode) {
@@ -513,10 +897,13 @@
         const isSel = EDITOR.selectedCellNom && (EDITOR.selectedCellNom === nom || EDITOR.selectedCellNom.startsWith(nom + '-'));
 
         html += `
-          <button type="button" onclick="openCellPanel('${nom}')"
+          <button type="button" class="drop-cell-btn" onclick="openCellPanel('${nom}')"
+            ondragover="onCellDragOver(event)"
+            ondragleave="onCellDragLeave(event)"
+            ondrop="onCellDropItem(event, '${nom}', '${nom}')"
             style="padding:6px 4px; border-radius:6px; border:2px solid ${isSel ? '#0079BF' : '#DFE1E6'};
                    background:${sub ? '#EAE6FF' : (totalItems > 0 ? '#E3FCEF' : '#fff')};
-                   cursor:pointer; font-size:11px; text-align:center;">
+                   cursor:pointer; font-size:11px; text-align:center; transition: transform 0.1s;">
             <div style="font-weight:800;">${escapeHtml(nom)}</div>
             <div style="font-size:10px; color:#5E6C84;">${sub ? '⊞ ' + sub.filas + '×' + sub.cols : (totalItems > 0 ? totalItems + ' ítems' : 'Vacía')}</div>
           </button>
@@ -561,7 +948,10 @@
           const sn = `${baseNom}-${l}${c}`.toUpperCase();
           const cnt = (APP.state.catalogo || []).filter((x) => String(x.nomenclatura).toUpperCase() === sn).length;
           subGridHtml += `
-            <button type="button" onclick="openCellPanel('${baseNom}', '${sn}')"
+            <button type="button" class="drop-cell-btn" onclick="openCellPanel('${baseNom}', '${sn}')"
+              ondragover="onCellDragOver(event)"
+              ondragleave="onCellDragLeave(event)"
+              ondrop="onCellDropItem(event, '${sn}', '${baseNom}')"
               style="padding:5px 3px; border-radius:5px; border:2px solid ${targetNom === sn ? '#0079BF' : '#DFE1E6'};
                      background:${cnt > 0 ? '#E3FCEF' : '#fff'}; font-size:10px; cursor:pointer;">
               <strong>${escapeHtml(sn)}</strong><br>${cnt} ítems
@@ -821,17 +1211,54 @@
   function handleMapImageUpload(event) {
     const file = event.target.files[0];
     if (!file) return;
+    const targetPiso = EDITOR.piso;
+    setSyncStatus('Procesando imagen...', '#F2D600');
+
     const reader = new FileReader();
     reader.onload = () => {
-      google.script.run
-        .withSuccessHandler(() => {
-          alert('✅ Plano guardado en Google Drive para ' + pisoLabel(EDITOR.piso));
-          manualSync();
-          setTimeout(renderEditorCanvas, 700);
-        })
-        .subirPlanoPiso(EDITOR.piso, reader.result, file.name, file.type);
+      const img = new Image();
+      img.onload = () => {
+        // Normalizar a 2000x2000 JPEG (liviano y sin límites de payload en Apps Script)
+        const off = document.createElement('canvas');
+        off.width = 2000;
+        off.height = 2000;
+        const octx = off.getContext('2d');
+        octx.fillStyle = '#FFFFFF';
+        octx.fillRect(0, 0, 2000, 2000);
+        octx.drawImage(img, 0, 0, 2000, 2000);
+        const compressedDataUrl = off.toDataURL('image/jpeg', 0.85);
+
+        setSyncStatus('Subiendo plano a Drive...', '#F2D600');
+        google.script.run
+          .withSuccessHandler((res) => {
+            if (res && res.ok && res.fileId) {
+              APP.mapImagesCache[res.fileId] = compressedDataUrl;
+              let pl = (APP.state.planos || []).find((p) => p.piso === targetPiso);
+              if (!pl) {
+                pl = { piso: targetPiso, nombre_piso: pisoLabel(targetPiso), drive_file_id: res.fileId, puerta_x: 1000, puerta_y: 1900 };
+                APP.state.planos.push(pl);
+              } else {
+                pl.drive_file_id = res.fileId;
+              }
+              updateEditorFloorOptions();
+              renderEditorCanvas();
+              setSyncStatus('Plano guardado ✓', '#61BD4F');
+            }
+          })
+          .withFailureHandler((err) => {
+            setSyncStatus('Error subiendo plano', '#EB5A46');
+            alert('Error al subir el plano a Google Drive: ' + err.message);
+          })
+          .subirPlanoPiso(targetPiso, compressedDataUrl, (file.name || 'plano') + '.jpg', 'image/jpeg');
+      };
+      img.onerror = () => {
+        setSyncStatus('Error imagen', '#EB5A46');
+        alert('No se pudo leer el archivo de imagen seleccionado.');
+      };
+      img.src = reader.result;
     };
     reader.readAsDataURL(file);
+    event.target.value = '';
   }
 
   function renderEditorCanvas() {

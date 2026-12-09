@@ -18,7 +18,8 @@
       <button class="nav-btn active" data-view="board" onclick="switchView('board')">📋 Tablero</button>
       <button class="nav-btn" data-view="upload" onclick="switchView('upload')">📄 Cargar Factura PDF</button>
       <button class="nav-btn" data-view="kpis" onclick="switchView('kpis')">📊 Dashboard KPIs</button>
-      <button class="nav-btn" data-view="editor" onclick="switchView('editor')">🗺️ Planos & Catálogo</button>
+      <button class="nav-btn" data-view="editor" onclick="switchView('editor')">🗺️ Planos</button>
+      <button class="nav-btn" data-view="catalogo" onclick="switchView('catalogo')">📦 Catálogo</button>
     </nav>
 
     <div class="role-controls">
@@ -138,8 +139,14 @@
         </div>
 
         <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:14px; align-items:start;">
-          <div class="map-viewport">
-            <canvas id="editorCanvas" class="map-canvas" width="2000" height="2000"></canvas>
+          <div>
+            <div class="map-viewport" id="editorMapViewport"
+              ondragover="onCanvasDragOver(event)"
+              ondragleave="onCanvasDragLeave(event)"
+              ondrop="onCanvasDropItem(event)">
+              <canvas id="editorCanvas" class="map-canvas" width="2000" height="2000"></canvas>
+            </div>
+            <div id="canvasDropLevelBanner" style="display:none; margin-top:8px; background:#E3FCEF; border:2px solid #36B37E; border-radius:8px; padding:10px;"></div>
           </div>
 
           <div>
@@ -208,18 +215,54 @@
                 <div id="selectedCellPanel" style="display:none; margin-top:10px; padding:10px; background:#fff; border:1px solid #DFE1E6; border-radius:8px;"></div>
               </div>
             </div>
+          </div>
+        </div>
+      </div>
 
-            <div class="panel" style="background:#FAFBFC;">
-              <h3 style="margin-top:0;">📋 Importar Catálogo (CSV / Excel)</h3>
-              <p style="font-size:11px; color:var(--trello-muted); margin-top:0;">
-                Pega desde Excel o sube un CSV con <code>codigo,descripcion</code> (para ubicarlos luego en el mapa) o con ubicación completa <code>codigo,descripcion,piso,numero_lado,nivel,ubicacion</code>.
-              </p>
-              <div style="margin-bottom:6px;">
-                <input type="file" accept=".csv,.txt" onchange="handleCatalogCsvFile(event)" style="font-size:12px;">
-              </div>
-              <textarea id="bulkCatalogText" rows="4" style="width:100%; border:1px solid #DFE1E6; border-radius:6px; padding:6px; font-size:12px;" placeholder="02220394,BOMBILLO LED 7W GU10 4000K&#10;02760094,RIEL 1 METRO BLANCO FINO"></textarea>
-              <button class="btn btn-primary btn-sm" style="margin-top:6px;" onclick="importarLoteCatalogo()">📥 Importar al Catálogo</button>
+      <!-- Catálogo del piso actual en Planos (con botón para activar todo el inventario y arrastrar) -->
+      <div class="panel">
+        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:10px;">
+          <div>
+            <h3 style="margin:0;" id="planosCatalogTitle">🧲 Ítems asignados a este piso</h3>
+            <div style="font-size:12px; color:var(--trello-muted); margin-top:2px;">
+              Arrastra cualquier ítem y suéltalo sobre una <strong>estantería del plano</strong> o sobre el <strong>cuadrito de posición</strong> (ej: 3-A2) para asignarlo automáticamente.
             </div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <input type="text" id="planosItemSearch" class="search-input" placeholder="Buscar código o nombre..." oninput="renderPlanosDraggableCatalog()">
+            <button class="btn btn-primary btn-sm" id="toggleAllInvInPlanosBtn" onclick="toggleShowAllInventoryInPlanos()">
+              🌐 Ver Todo el Inventario
+            </button>
+          </div>
+        </div>
+        <div id="planosDraggableGrid" class="planos-items-grid"></div>
+      </div>
+    </section>
+
+    <!-- VISTA 5: CATÁLOGO GENERAL E IMPORTACIÓN -->
+    <section id="view-catalogo" class="view-section">
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:14px; margin-bottom:14px;">
+        <div class="panel" style="margin-bottom:0;">
+          <h3 style="margin-top:0;">📋 Importar Lista de Inventario (CSV / Excel)</h3>
+          <p style="font-size:12px; color:var(--trello-muted); margin-top:0;">
+            Sube un archivo <code>.csv</code> o pega desde Excel con <code>codigo,descripcion</code> (o con ubicación <code>codigo,descripcion,piso,estanteria,nivel,columna</code>).
+          </p>
+          <div style="margin-bottom:8px;">
+            <input type="file" accept=".csv,.txt" onchange="handleCatalogCsvFile(event)" style="font-size:12px;">
+          </div>
+          <textarea id="bulkCatalogText" rows="4" style="width:100%; border:1px solid #DFE1E6; border-radius:6px; padding:6px; font-size:12px;" placeholder="02220394,BOMBILLO LED 7W GU10 4000K&#10;02760094,RIEL 1 METRO BLANCO FINO"></textarea>
+          <button class="btn btn-primary btn-sm" style="margin-top:6px;" onclick="importarLoteCatalogo()">📥 Importar al Catálogo</button>
+        </div>
+
+        <div class="panel" style="margin-bottom:0;">
+          <h3 style="margin-top:0;">➕ Agregar Nuevo Ítem Manual</h3>
+          <p style="font-size:12px; color:var(--trello-muted); margin-top:0;">
+            Crea productos nuevos en cualquier momento; luego puedes ubicarlos aquí mismo o arrastrarlos en <strong>🗺️ Planos</strong>.
+          </p>
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            <input type="text" id="newManualCode" class="search-input" placeholder="Código del ítem (ej: 02910118)">
+            <input type="text" id="newManualDesc" class="search-input" placeholder="Descripción del producto">
+            <button class="btn btn-success btn-sm" onclick="createManualCatalogItem()">➕ Crear Producto en Catálogo</button>
           </div>
         </div>
       </div>
@@ -227,7 +270,7 @@
       <div class="panel">
         <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:10px;">
           <div>
-            <h3 style="margin:0;">📦 Inventario y Ubicaciones Asignadas</h3>
+            <h3 style="margin:0;">📦 Catálogo Completo de Inventario</h3>
             <div id="catalogSummary" style="font-size:12px; color:var(--trello-muted); margin-top:2px;"></div>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -244,15 +287,15 @@
             </select>
           </div>
         </div>
-        <div class="table-wrap" style="max-height:380px; overflow-y:auto;">
+        <div class="table-wrap" style="max-height:480px; overflow-y:auto;">
           <table>
             <thead>
               <tr>
                 <th>Código</th>
                 <th>Descripción</th>
-                <th>Piso</th>
-                <th>Estantería / Casilla</th>
-                <th>Estado</th>
+                <th>Asignar Piso</th>
+                <th>Asignar Estantería</th>
+                <th>Asignar Posición</th>
                 <th>Acción</th>
               </tr>
             </thead>

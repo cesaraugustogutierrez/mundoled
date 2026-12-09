@@ -17,11 +17,15 @@ function getOrCreatePlanosFolder() {
 function subirPlanoPiso(piso, base64Data, fileName, mimeType) {
   ensureSheetsSetup();
   const folder = getOrCreatePlanosFolder();
-  const cleanB64 = String(base64Data).replace(/^data:image\/[a-zA-Z+]+;base64,/, '');
+  const cleanB64 = String(base64Data).replace(/^data:[^;]+;base64,/, '');
   const bytes = Utilities.base64Decode(cleanB64);
-  const blob = Utilities.newBlob(bytes, mimeType || 'image/png', piso + '_' + (fileName || 'plano.png'));
+  const blob = Utilities.newBlob(bytes, mimeType || 'image/jpeg', piso + '_' + (fileName || 'plano.jpg'));
   const file = folder.createFile(blob);
-  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  try {
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  } catch (e) {
+    // Ignorar si la política del dominio restringe enlaces públicos; getPlanoDataUrl lee con permisos del propietario
+  }
   const fileId = file.getId();
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -51,11 +55,18 @@ function subirPlanoPiso(piso, base64Data, fileName, mimeType) {
  */
 function getPlanoDataUrl(fileId) {
   if (!fileId) return { ok: false, dataUrl: '' };
-  const file = DriveApp.getFileById(fileId);
-  const blob = file.getBlob();
-  const mime = blob.getContentType() || 'image/png';
-  const b64 = Utilities.base64Encode(blob.getBytes());
-  return { ok: true, dataUrl: 'data:' + mime + ';base64,' + b64 };
+  try {
+    let cleanId = String(fileId).trim();
+    const urlMatch = cleanId.match(/[-\w]{25,}/);
+    if (urlMatch) cleanId = urlMatch[0];
+    const file = DriveApp.getFileById(cleanId);
+    const blob = file.getBlob();
+    const mime = blob.getContentType() || 'image/jpeg';
+    const b64 = Utilities.base64Encode(blob.getBytes());
+    return { ok: true, dataUrl: 'data:' + mime + ';base64,' + b64 };
+  } catch (err) {
+    return { ok: false, dataUrl: '', error: err.message };
+  }
 }
 
 /**

@@ -37,6 +37,11 @@
     setSyncStatus('Cargando...', '#F2D600');
     google.script.run
       .withSuccessHandler((res) => {
+        if (!res || !res.ok) {
+          setSyncStatus('Error datos', '#EB5A46');
+          alert('No se pudo cargar el estado inicial del servidor. Recarga la página.');
+          return;
+        }
         APP.state = res;
         setSyncStatus('En vivo', '#61BD4F');
         renderBoard();
@@ -63,6 +68,7 @@
     setSyncStatus('Sincronizando...', '#F2D600');
     google.script.run
       .withSuccessHandler((res) => {
+        if (!res || !res.ok) return;
         if (!APP.state) APP.state = { config: {} };
         APP.state.facturas = res.facturas;
         APP.state.detalles = res.detalles;
@@ -70,12 +76,17 @@
         APP.state.planos = res.planos;
         APP.state.estanterias = res.estanterias;
         APP.state.ignorados = res.ignorados;
-        setSyncStatus('En vivo', '#61BD4F');
+        setSyncStatus(APP.currentView === 'board' ? 'En vivo' : 'Modo Editor', APP.currentView === 'board' ? '#61BD4F' : '#0079BF');
         renderBoard();
         if (APP.activeModalFacturaId) {
           renderCardModalContent(APP.activeModalFacturaId);
         }
-        if (APP.currentView === 'editor' && typeof renderCatalogInventoryTable === 'function') {
+        if (typeof updateEditorFloorOptions === 'function') updateEditorFloorOptions();
+        if (APP.currentView === 'editor') {
+          if (typeof renderEditorCanvas === 'function') renderEditorCanvas();
+          if (typeof renderPlanosDraggableCatalog === 'function') renderPlanosDraggableCatalog();
+        }
+        if (APP.currentView === 'catalogo' && typeof renderCatalogInventoryTable === 'function') {
           renderCatalogInventoryTable();
         }
       })
@@ -103,8 +114,12 @@
     if (viewName === 'board') {
       manualSync();
     } else if (viewName === 'editor') {
-      setSyncStatus('Modo Editor', '#0079BF');
+      setSyncStatus('Modo Planos', '#0079BF');
+      if (typeof updateEditorFloorOptions === 'function') updateEditorFloorOptions();
       if (typeof renderEditorCanvas === 'function') renderEditorCanvas();
+      if (typeof renderPlanosDraggableCatalog === 'function') renderPlanosDraggableCatalog();
+    } else if (viewName === 'catalogo') {
+      setSyncStatus('Modo Catálogo', '#0079BF');
       if (typeof renderCatalogInventoryTable === 'function') renderCatalogInventoryTable();
     }
     if (viewName === 'kpis') loadKPIs();
@@ -731,9 +746,14 @@
   }
 
   function getCachedMapImage(fileId, cb) {
+    if (!fileId) {
+      cb(null);
+      return;
+    }
     if (APP.mapImagesCache[fileId]) {
       const img = new Image();
       img.onload = () => cb(img);
+      img.onerror = () => cb(null);
       img.src = APP.mapImagesCache[fileId];
       return;
     }
@@ -743,12 +763,17 @@
           APP.mapImagesCache[fileId] = res.dataUrl;
           const img = new Image();
           img.onload = () => cb(img);
+          img.onerror = () => cb(null);
           img.src = res.dataUrl;
         } else {
+          if (res && res.error) console.warn('Error cargando plano Drive:', res.error);
           cb(null);
         }
       })
-      .withFailureHandler(() => cb(null))
+      .withFailureHandler((err) => {
+        console.warn('Fallo RPC getPlanoDataUrl:', err);
+        cb(null);
+      })
       .getPlanoDataUrl(fileId);
   }
 

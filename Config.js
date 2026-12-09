@@ -147,7 +147,11 @@ function sheetToObjects(sheetName) {
     if (row.every((cell) => cell === '' || cell === null)) continue;
     const obj = { _row: i + 1 };
     for (let c = 0; c < headers.length; c++) {
-      obj[headers[c]] = row[c];
+      let val = row[c];
+      if (val instanceof Date) {
+        val = val.toISOString();
+      }
+      obj[headers[c]] = val;
     }
     result.push(obj);
   }

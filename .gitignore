@@ -1,0 +1,16 @@
+# Clasp credentials (never commit)
+.clasprc.json
+
+# Node / dependencies
+node_modules/
+package-lock.json
+
+# Environment & secrets
+.env
+.env.*
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

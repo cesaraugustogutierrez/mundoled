@@ -150,6 +150,9 @@ function sheetToObjects(sheetName) {
       let val = row[c];
       if (val instanceof Date) {
         val = val.toISOString();
+      } else if (headers[c] === 'codigo' && val !== '' && val !== null) {
+        const s = String(val).trim();
+        val = /^\d+$/.test(s) && s.length < 8 ? s.padStart(8, '0') : s;
       }
       obj[headers[c]] = val;
     }

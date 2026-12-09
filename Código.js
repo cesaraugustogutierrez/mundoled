@@ -24,13 +24,6 @@ function dividirTodas2x5Menu() {
 function doGet(e) {
   ensureSheetsSetup();
   ensurePilotoSeedOnce();
-  if (e && e.parameter && e.parameter.action === 'catalog_json') {
-    const cat = sheetToObjects(APP_CONFIG.SHEETS.CATALOGO);
-    const ests = sheetToObjects(APP_CONFIG.SHEETS.ESTANTERIAS);
-    return ContentService
-      .createTextOutput(JSON.stringify({ ok: true, totalEstanterias: ests.length, catalogo: cat }))
-      .setMimeType(ContentService.MimeType.JSON);
-  }
   const template = HtmlService.createTemplateFromFile('Index');
   template.initialPiso = (e && e.parameter && e.parameter.piso) ? String(e.parameter.piso) : '';
   template.initialRol = (e && e.parameter && e.parameter.rol) ? String(e.parameter.rol) : '';

@@ -303,7 +303,7 @@
       const pid = opt.value;
       const pendingFacIds = new Set(
         detalles
-          .filter((d) => d.piso === pid && d.estado !== 'LISTO_DESPACHO' && d.estado !== 'NOVEDAD_PISO' && d.estado !== 'RECIBIDO_PICKING')
+          .filter((d) => d.piso === pid && d.estado !== 'LISTO_DESPACHO' && d.estado !== 'NOVEDAD_PISO' && d.estado !== 'RECIBIDO_PICKING' && d.estado !== 'ENTREGADO_CLIENTE')
           .map((d) => d.factura_id)
       );
       const nEst = (APP.state.estanterias || []).filter((e) => e.piso === pid).length;

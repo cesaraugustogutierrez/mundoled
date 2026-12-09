@@ -20,7 +20,9 @@ function obtenerKPIs(fechaInicioStr, fechaFinStr) {
   const detallesRango = detalles.filter((d) => idsRango.has(d.factura_id));
 
   const totalIngresadas = facturasRango.length;
-  const completadas = facturasRango.filter((f) => f.estado === APP_CONFIG.ESTADOS_FACTURA.RECIBIDO_PICKING);
+  const completadas = facturasRango.filter((f) =>
+    f.estado === APP_CONFIG.ESTADOS_FACTURA.ENTREGADO_CLIENTE
+  );
   const completadasSinError = completadas.filter((f) => !f.tiene_error && Number(f.errores_count || 0) === 0).length;
   const conErrores = facturasRango.filter((f) => f.tiene_error || Number(f.errores_count || 0) > 0).length;
   const totalErrores = facturasRango.reduce((acc, f) => acc + Number(f.errores_count || 0), 0);
@@ -60,7 +62,9 @@ function obtenerKPIs(fechaInicioStr, fechaFinStr) {
 
     if (porPiso[d.piso]) {
       porPiso[d.piso].total++;
-      if (d.estado === APP_CONFIG.ESTADOS_ITEM.LISTO_DESPACHO || d.estado === APP_CONFIG.ESTADOS_ITEM.RECIBIDO_PICKING) {
+      if (d.estado === APP_CONFIG.ESTADOS_ITEM.RECIBIDO_PICKING ||
+          d.estado === APP_CONFIG.ESTADOS_ITEM.ENTREGADO_CLIENTE ||
+          d.estado === 'LISTO_DESPACHO') {
         porPiso[d.piso].listos++;
       }
       porPiso[d.piso].errores += Number(d.errores_count || 0);

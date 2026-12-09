@@ -171,13 +171,14 @@ function actualizarEstadoItems(updates) {
         row[colIdx.ts_listo_despacho] = nowIso;
         row[colIdx.nota_error] = String(upd.notaError || 'Novedad reportada en piso').trim();
         row[colIdx.errores_count] = Number(row[colIdx.errores_count] || 0) + 1;
-      } else if (nuevoEstado === APP_CONFIG.ESTADOS_ITEM.LISTO_DESPACHO) {
+      } else if (nuevoEstado === APP_CONFIG.ESTADOS_ITEM.RECIBIDO_PICKING || nuevoEstado === 'LISTO_DESPACHO') {
+        row[colIdx.estado] = APP_CONFIG.ESTADOS_ITEM.RECIBIDO_PICKING;
         if (!row[colIdx.ts_en_proceso]) row[colIdx.ts_en_proceso] = nowIso;
         row[colIdx.ts_listo_despacho] = nowIso;
         if (prevEstado === APP_CONFIG.ESTADOS_ITEM.REABIERTO) {
           row[colIdx.nota_error] = '';
         }
-      } else if (nuevoEstado === APP_CONFIG.ESTADOS_ITEM.RECIBIDO_PICKING) {
+      } else if (nuevoEstado === APP_CONFIG.ESTADOS_ITEM.ENTREGADO_CLIENTE) {
         if (!row[colIdx.ts_listo_despacho]) row[colIdx.ts_listo_despacho] = nowIso;
         row[colIdx.ts_recibido_picking] = nowIso;
       } else if (nuevoEstado === APP_CONFIG.ESTADOS_ITEM.REABIERTO) {
@@ -222,17 +223,17 @@ function reabrirItemPicking(detalleId, motivo) {
 }
 
 /**
- * Marca todos los ítems pendientes/listos de una factura como RECIBIDO_PICKING (Pedido Completo).
+ * Marca todos los ítems de una factura como ENTREGADO_CLIENTE (Pedido revisado y entregado en Picking).
  */
 function marcarPedidoCompletoPicking(facturaId) {
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
     const detalles = sheetToObjects(APP_CONFIG.SHEETS.DETALLE)
-      .filter((d) => d.factura_id === facturaId && d.estado !== APP_CONFIG.ESTADOS_ITEM.RECIBIDO_PICKING);
+      .filter((d) => d.factura_id === facturaId && d.estado !== APP_CONFIG.ESTADOS_ITEM.ENTREGADO_CLIENTE);
     const updates = detalles.map((d) => ({
       detalleId: d.detalle_id,
-      nuevoEstado: APP_CONFIG.ESTADOS_ITEM.RECIBIDO_PICKING
+      nuevoEstado: APP_CONFIG.ESTADOS_ITEM.ENTREGADO_CLIENTE
     }));
     if (updates.length > 0) {
       actualizarEstadoItems(updates);
@@ -258,12 +259,13 @@ function recalcularEstadoFactura(facturaId, nowIso) {
   if (detalles.length === 0) return;
 
   const total = detalles.length;
-  const listosOAvanzados = detalles.filter((d) =>
-    d.estado === APP_CONFIG.ESTADOS_ITEM.LISTO_DESPACHO ||
+  const enPickingOAvanzados = detalles.filter((d) =>
+    d.estado === APP_CONFIG.ESTADOS_ITEM.RECIBIDO_PICKING ||
+    d.estado === 'LISTO_DESPACHO' ||
     d.estado === APP_CONFIG.ESTADOS_ITEM.NOVEDAD_PISO ||
-    d.estado === APP_CONFIG.ESTADOS_ITEM.RECIBIDO_PICKING
+    d.estado === APP_CONFIG.ESTADOS_ITEM.ENTREGADO_CLIENTE
   ).length;
-  const recibidos = detalles.filter((d) => d.estado === APP_CONFIG.ESTADOS_ITEM.RECIBIDO_PICKING).length;
+  const entregados = detalles.filter((d) => d.estado === APP_CONFIG.ESTADOS_ITEM.ENTREGADO_CLIENTE).length;
   const hayReabiertos = detalles.some((d) => d.estado === APP_CONFIG.ESTADOS_ITEM.REABIERTO);
   const hayEnProceso = detalles.some((d) =>
     d.estado === APP_CONFIG.ESTADOS_ITEM.EN_PROCESO ||
@@ -275,11 +277,11 @@ function recalcularEstadoFactura(facturaId, nowIso) {
   let nuevoEstado = APP_CONFIG.ESTADOS_FACTURA.ENVIADO;
   if (hayReabiertos) {
     nuevoEstado = APP_CONFIG.ESTADOS_FACTURA.REABIERTO;
-  } else if (recibidos === total) {
+  } else if (entregados === total) {
+    nuevoEstado = APP_CONFIG.ESTADOS_FACTURA.ENTREGADO_CLIENTE;
+  } else if (enPickingOAvanzados === total) {
     nuevoEstado = APP_CONFIG.ESTADOS_FACTURA.RECIBIDO_PICKING;
-  } else if (listosOAvanzados === total) {
-    nuevoEstado = APP_CONFIG.ESTADOS_FACTURA.LISTO_DESPACHO;
-  } else if (hayEnProceso || listosOAvanzados > 0 || recibidos > 0 || hayNovedadActiva) {
+  } else if (hayEnProceso || enPickingOAvanzados > 0 || entregados > 0 || hayNovedadActiva) {
     nuevoEstado = APP_CONFIG.ESTADOS_FACTURA.EN_PROCESO;
   }
 
@@ -289,22 +291,22 @@ function recalcularEstadoFactura(facturaId, nowIso) {
 
     row[fIdx.estado] = nuevoEstado;
     row[fIdx.total_items] = total;
-    row[fIdx.items_listos] = listosOAvanzados;
-    row[fIdx.items_recibidos] = recibidos;
+    row[fIdx.items_listos] = enPickingOAvanzados;
+    row[fIdx.items_recibidos] = entregados;
     row[fIdx.tiene_error] = totalErrores > 0;
     row[fIdx.errores_count] = totalErrores;
 
     if (nuevoEstado === APP_CONFIG.ESTADOS_FACTURA.EN_PROCESO && !row[fIdx.ts_en_proceso]) {
       row[fIdx.ts_en_proceso] = nowIso;
     }
-    if (nuevoEstado === APP_CONFIG.ESTADOS_FACTURA.LISTO_DESPACHO && !row[fIdx.ts_listo_despacho]) {
+    if (nuevoEstado === APP_CONFIG.ESTADOS_FACTURA.RECIBIDO_PICKING && !row[fIdx.ts_listo_despacho]) {
       if (!row[fIdx.ts_en_proceso]) row[fIdx.ts_en_proceso] = nowIso;
       row[fIdx.ts_listo_despacho] = nowIso;
     }
-    if (nuevoEstado === APP_CONFIG.ESTADOS_FACTURA.RECIBIDO_PICKING && !row[fIdx.ts_recibido_picking]) {
+    if (nuevoEstado === APP_CONFIG.ESTADOS_FACTURA.ENTREGADO_CLIENTE && !row[fIdx.ts_recibido_picking]) {
       if (!row[fIdx.ts_listo_despacho]) row[fIdx.ts_listo_despacho] = nowIso;
       row[fIdx.ts_recibido_picking] = nowIso;
-      logEvento(facturaId, row[fIdx.numero_factura], '', '', '', 'FACTURA_COMPLETA', 'Recibida completa en Picking');
+      logEvento(facturaId, row[fIdx.numero_factura], '', '', '', 'FACTURA_ENTREGADA', 'Revisada en Picking y entregada al cliente');
     }
 
     factSheet.getRange(r + 1, 1, 1, row.length).setValues([row]);

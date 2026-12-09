@@ -212,7 +212,7 @@
     const isFloorFinished = (fId) => {
       const arr = itemsByFactura[fId] || [];
       return arr.length > 0 && arr.every((i) =>
-        i.estado === 'LISTO_DESPACHO' || i.estado === 'NOVEDAD_PISO' || i.estado === 'RECIBIDO_PICKING'
+        i.estado === 'LISTO_DESPACHO' || i.estado === 'NOVEDAD_PISO' || i.estado === 'RECIBIDO_PICKING' || i.estado === 'ENTREGADO_CLIENTE'
       );
     };
 
@@ -236,7 +236,8 @@
     const activeItems = detallesPiso.filter((d) =>
       activeIds.includes(d.factura_id) &&
       d.estado !== 'LISTO_DESPACHO' &&
-      d.estado !== 'RECIBIDO_PICKING'
+      d.estado !== 'RECIBIDO_PICKING' &&
+      d.estado !== 'ENTREGADO_CLIENTE'
     );
 
     // Pasar automáticamente ítems PENDIENTE de las facturas activas a EN_PROCESO una sola vez
@@ -340,7 +341,7 @@
             Lleva los productos a la <strong>🚪 Puerta / Zona de Entrega</strong> y confirma para avisar a Picking y a los demás pisos:
           </div>
           <button class="btn btn-success btn-lg-pick" style="width:100%; background:#00875A;" onclick="confirmFloorDeliveryAtDoor()">
-            🚪 Confirmar Entrega en Puerta (Listo para Despacho)
+            🚪 Confirmar Entrega a Picking
           </button>
         </div>
       `;
@@ -607,8 +608,8 @@
     );
 
     const updates = itemsToDeliver.map((it) => {
-      it.estado = 'LISTO_DESPACHO';
-      return { detalleId: it.detalle_id, nuevoEstado: 'LISTO_DESPACHO' };
+      it.estado = 'RECIBIDO_PICKING';
+      return { detalleId: it.detalle_id, nuevoEstado: 'RECIBIDO_PICKING' };
     });
 
     APP.workingFacturaIds.clear();
@@ -648,8 +649,8 @@
     strip.innerHTML = allCards.map((f) => {
       const myItems = itemsByFactura[f.factura_id] || [];
       const isWorking = APP.workingFacturaIds.has(f.factura_id);
-      const isDone = myItems.every((i) => i.estado === 'LISTO_DESPACHO' || i.estado === 'NOVEDAD_PISO' || i.estado === 'RECIBIDO_PICKING');
-      const tomados = myItems.filter((i) => i.estado === 'RECOLECTADO' || i.estado === 'LISTO_DESPACHO' || i.estado === 'RECIBIDO_PICKING').length;
+      const isDone = myItems.every((i) => i.estado === 'LISTO_DESPACHO' || i.estado === 'NOVEDAD_PISO' || i.estado === 'RECIBIDO_PICKING' || i.estado === 'ENTREGADO_CLIENTE');
+      const tomados = myItems.filter((i) => i.estado === 'RECOLECTADO' || i.estado === 'LISTO_DESPACHO' || i.estado === 'RECIBIDO_PICKING' || i.estado === 'ENTREGADO_CLIENTE').length;
       const novs = myItems.filter((i) => i.estado === 'NOVEDAD_PISO' || i.estado === 'REABIERTO').length;
       const hora = f.ts_enviado ? new Date(f.ts_enviado).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }) : '';
 
@@ -660,7 +661,7 @@
             <strong style="font-size:15px;">${escapeHtml(f.numero_factura)}</strong>
             ${isWorking
               ? `<span class="working-badge">⚡ Trabajando ahora</span>`
-              : (isDone ? `<span class="label-pill lbl-PISO_4">✔ Entregado en puerta</span>` : `<span style="font-size:11px; color:var(--trello-muted);">🕒 ${hora}</span>`)}
+              : (isDone ? `<span class="label-pill lbl-PISO_4">✔ Enviado a Picking</span>` : `<span style="font-size:11px; color:var(--trello-muted);">🕒 ${hora}</span>`)}
           </div>
           <div style="font-size:12px; color:var(--trello-muted); margin-bottom:8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
             ${escapeHtml(f.cliente)}
@@ -710,7 +711,7 @@
     const detallesPiso = (APP.state.detalles || []).filter((d) => d.piso === piso);
     const pendingFacturaIds = new Set();
     detallesPiso.forEach((d) => {
-      if (d.estado !== 'LISTO_DESPACHO' && d.estado !== 'NOVEDAD_PISO' && d.estado !== 'RECIBIDO_PICKING') {
+      if (d.estado !== 'LISTO_DESPACHO' && d.estado !== 'NOVEDAD_PISO' && d.estado !== 'RECIBIDO_PICKING' && d.estado !== 'ENTREGADO_CLIENTE') {
         pendingFacturaIds.add(d.factura_id);
       }
     });
@@ -746,8 +747,8 @@
     const cols = [
       { id: 'ENVIADO', title: '📥 Enviado' },
       { id: 'EN_PROCESO', title: '⚡ En proceso' },
-      { id: 'LISTO_DESPACHO', title: '🚚 Listo para despacho' },
-      { id: 'RECIBIDO_PICKING', title: '✅ Recibido en Picking' },
+      { id: 'RECIBIDO_PICKING', title: '📦 En Picking (Revisión)', matchStates: ['RECIBIDO_PICKING', 'LISTO_DESPACHO'] },
+      { id: 'ENTREGADO_CLIENTE', title: '✅ Entregado al Cliente' },
       { id: 'REABIERTO', title: '⚠️ Reabierto / Novedad', extraClass: 'col-reabierto' }
     ];
 
@@ -773,7 +774,8 @@
     });
 
     boardEl.innerHTML = cols.map((col) => {
-      const cards = filteredFacturas.filter((f) => f.estado === col.id);
+      const matchStates = col.matchStates || [col.id];
+      const cards = filteredFacturas.filter((f) => matchStates.includes(f.estado));
       return `
         <div class="kanban-col ${col.extraClass || ''}">
           <div class="col-header">
@@ -792,7 +794,7 @@
   function renderKanbanCard(f, items) {
     const total = items.length || Number(f.total_items || 0);
     const listos = items.filter((i) =>
-      i.estado === 'LISTO_DESPACHO' || i.estado === 'NOVEDAD_PISO' || i.estado === 'RECIBIDO_PICKING'
+      i.estado === 'LISTO_DESPACHO' || i.estado === 'NOVEDAD_PISO' || i.estado === 'RECIBIDO_PICKING' || i.estado === 'ENTREGADO_CLIENTE'
     ).length;
     const pct = total > 0 ? Math.round((listos / total) * 100) : 0;
 
@@ -807,7 +809,7 @@
       } else {
         if (!pisosMap[it.piso]) pisosMap[it.piso] = { total: 0, listos: 0 };
         pisosMap[it.piso].total++;
-        if (it.estado === 'LISTO_DESPACHO' || it.estado === 'NOVEDAD_PISO' || it.estado === 'RECIBIDO_PICKING') {
+        if (it.estado === 'LISTO_DESPACHO' || it.estado === 'NOVEDAD_PISO' || it.estado === 'RECIBIDO_PICKING' || it.estado === 'ENTREGADO_CLIENTE') {
           pisosMap[it.piso].listos++;
         }
       }
@@ -885,7 +887,8 @@
       ids.includes(d.factura_id) &&
       d.piso === piso &&
       d.estado !== 'LISTO_DESPACHO' &&
-      d.estado !== 'RECIBIDO_PICKING'
+      d.estado !== 'RECIBIDO_PICKING' &&
+      d.estado !== 'ENTREGADO_CLIENTE'
     );
 
     if (items.length === 0) {
@@ -983,11 +986,11 @@
         btnEl.textContent = '✔ Listo';
         manualSync();
       })
-      .actualizarEstadoItems([{ detalleId: detalleId, nuevoEstado: 'LISTO_DESPACHO' }]);
+      .actualizarEstadoItems([{ detalleId: detalleId, nuevoEstado: 'RECIBIDO_PICKING' }]);
   }
 
   function markStopDoneBatch(detalleIds) {
-    const updates = detalleIds.map((id) => ({ detalleId: id, nuevoEstado: 'LISTO_DESPACHO' }));
+    const updates = detalleIds.map((id) => ({ detalleId: id, nuevoEstado: 'RECIBIDO_PICKING' }));
     google.script.run
       .withSuccessHandler(() => {
         manualSync();
@@ -1022,21 +1025,21 @@
 
     // Botones de acción rápida según rol
     let quickActionsHtml = '';
-    if (myFloor && myItems.some((i) => i.estado === 'PENDIENTE' || i.estado === 'EN_PROCESO' || i.estado === 'REABIERTO')) {
+    if (myFloor && myItems.some((i) => i.estado === 'PENDIENTE' || i.estado === 'EN_PROCESO' || i.estado === 'RECOLECTADO' || i.estado === 'REABIERTO')) {
       const pendingIds = myItems
-        .filter((i) => i.estado !== 'LISTO_DESPACHO' && i.estado !== 'RECIBIDO_PICKING')
+        .filter((i) => i.estado !== 'LISTO_DESPACHO' && i.estado !== 'RECIBIDO_PICKING' && i.estado !== 'ENTREGADO_CLIENTE')
         .map((i) => i.detalle_id);
       quickActionsHtml += `
-        <button class="btn btn-success btn-sm" onclick="bulkUpdateModalItems(${JSON.stringify(pendingIds).replace(/"/g, '&quot;')}, 'LISTO_DESPACHO')">
-          ✅ Marcar todo mi piso (${pisoLabel(myFloor)}) como Listo para Despacho
+        <button class="btn btn-success btn-sm" onclick="bulkUpdateModalItems(${JSON.stringify(pendingIds).replace(/"/g, '&quot;')}, 'RECIBIDO_PICKING')">
+          ✅ Enviar todo mi piso (${pisoLabel(myFloor)}) a Picking
         </button>
       `;
     }
     if (APP.role === 'PICKING' || APP.role === 'ALL') {
-      if (f.estado !== 'RECIBIDO_PICKING') {
+      if (f.estado !== 'ENTREGADO_CLIENTE') {
         quickActionsHtml += `
           <button class="btn btn-primary btn-sm" onclick="marcarFacturaCompletaPicking('${f.factura_id}')">
-            📦 Recibido Completo en Picking (Cerrar)
+            ✅ Entregado al Cliente (Finalizar)
           </button>
         `;
       }
@@ -1048,12 +1051,12 @@
       let actionBtn = '';
 
       if (it.estado === 'PENDIENTE' || it.estado === 'EN_PROCESO' || it.estado === 'RECOLECTADO' || it.estado === 'REABIERTO') {
-        actionBtn += `<button class="btn btn-success btn-sm" onclick="updateSingleItem('${it.detalle_id}', 'LISTO_DESPACHO')">✅ Listo</button> `;
+        actionBtn += `<button class="btn btn-success btn-sm" onclick="updateSingleItem('${it.detalle_id}', 'RECIBIDO_PICKING')">✅ A Picking</button> `;
       }
-      if ((it.estado === 'LISTO_DESPACHO' || it.estado === 'NOVEDAD_PISO') && (APP.role === 'PICKING' || APP.role === 'ALL')) {
-        actionBtn += `<button class="btn btn-primary btn-sm" onclick="updateSingleItem('${it.detalle_id}', 'RECIBIDO_PICKING')">📦 Recibido</button> `;
+      if ((it.estado === 'LISTO_DESPACHO' || it.estado === 'RECIBIDO_PICKING' || it.estado === 'NOVEDAD_PISO') && (APP.role === 'PICKING' || APP.role === 'ALL')) {
+        actionBtn += `<button class="btn btn-primary btn-sm" onclick="updateSingleItem('${it.detalle_id}', 'ENTREGADO_CLIENTE')">✅ Entregado</button> `;
       }
-      if ((it.estado === 'LISTO_DESPACHO' || it.estado === 'NOVEDAD_PISO' || it.estado === 'RECIBIDO_PICKING') && (APP.role === 'PICKING' || APP.role === 'ALL')) {
+      if ((it.estado === 'LISTO_DESPACHO' || it.estado === 'NOVEDAD_PISO' || it.estado === 'RECIBIDO_PICKING' || it.estado === 'ENTREGADO_CLIENTE') && (APP.role === 'PICKING' || APP.role === 'ALL')) {
         actionBtn += `<button class="btn btn-danger btn-sm" onclick="promptReabrirItem('${it.detalle_id}')">↩️ Reabrir</button>`;
       }
 
@@ -1156,7 +1159,7 @@
   }
 
   function marcarFacturaCompletaPicking(facturaId) {
-    if (!confirm('¿Confirmas que todos los ítems de esta factura llegaron completos a Picking?')) return;
+    if (!confirm('¿Confirmas que todos los ítems fueron revisados en Picking y entregados al cliente?')) return;
     google.script.run
       .withSuccessHandler(() => {
         manualSync();
@@ -1838,7 +1841,7 @@
             <div class="kpi-card" style="border-top-color:#EB5A46;"><div class="kpi-label">Errores / Devoluciones</div><div class="kpi-val">${r.totalErrores}</div></div>
             <div class="kpi-card" style="border-top-color:#89609E;"><div class="kpi-label">Tiempo Prom. / Factura</div><div class="kpi-val">${r.tiempoPromedioFacturaMin} min</div></div>
             <div class="kpi-card" style="border-top-color:#0079BF;"><div class="kpi-label">Tiempo Prom. / Ítem</div><div class="kpi-val">${r.tiempoPromedioItemMin} min</div></div>
-            <div class="kpi-card" style="border-top-color:#D29034;"><div class="kpi-label">Tiempo Patinador (Piso→P1)</div><div class="kpi-val">${r.tiempoPromedioPatinadorMin} min</div></div>
+            <div class="kpi-card" style="border-top-color:#D29034;"><div class="kpi-label">Tiempo Revisión Picking</div><div class="kpi-val">${r.tiempoPromedioPatinadorMin} min</div></div>
           </div>
 
           <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:14px;">

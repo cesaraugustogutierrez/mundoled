@@ -651,60 +651,109 @@ function toggleCodigoIgnorado(codigo, descripcion, ignorar) {
 
 /**
  * Carga los 10 ítems extraídos de las facturas piloto y los asigna aleatoriamente
- * a las estanterías creadas (desde Sótano hasta Piso 5, incluyendo Pisos 1 y 2).
+ * entre los pisos Sótano (SOTANO), Piso 3 (PISO_3), Piso 4 (PISO_4) y Piso 5 (PISO_5).
  */
 function cargarPilotoFacturasDemo() {
   ensureSheetsSetup();
-  const estanterias = sheetToObjects(APP_CONFIG.SHEETS.ESTANTERIAS);
-  if (estanterias.length === 0) {
-    throw new Error('Primero debes tener al menos una estantería dibujada en el mapa.');
+
+  // Asegurar que las estanterías existentes que aún estén en 1x1 pasen a 2 niveles (A-B) x 5 columnas
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const estSheet = ss.getSheetByName(APP_CONFIG.SHEETS.ESTANTERIAS);
+  if (estSheet && estSheet.getLastRow() > 1) {
+    const eData = estSheet.getDataRange().getValues();
+    const eIdx = indexMap(eData[0]);
+    let changedEst = false;
+    for (let r = 1; r < eData.length; r++) {
+      if (Number(eData[r][eIdx.filas] || 1) === 1 && Number(eData[r][eIdx.columnas] || 1) === 1) {
+        eData[r][eIdx.filas] = 2;
+        eData[r][eIdx.columnas] = 5;
+        changedEst = true;
+      }
+    }
+    if (changedEst) {
+      estSheet.getRange(2, 1, eData.length - 1, eData[0].length).setValues(eData.slice(1));
+    }
   }
 
+  const estanterias = sheetToObjects(APP_CONFIG.SHEETS.ESTANTERIAS);
+  const pisosObjetivo = ['SOTANO', 'PISO_3', 'PISO_4', 'PISO_5'];
+
+  // Mezclar aleatoriamente el orden base de los 4 pisos de bodega
+  const pisosShuffled = pisosObjetivo.slice().sort(() => Math.random() - 0.5);
+
+  const porPiso = {};
+  pisosObjetivo.forEach((p) => { porPiso[p] = []; });
+  estanterias.forEach((e) => {
+    if (porPiso[e.piso]) porPiso[e.piso].push(e);
+  });
+
+  // Ordenados por factura para que una misma factura reparta ítems en distintos pisos
   const itemsPiloto = [
-    { codigo: '02760218', descripcion: 'RIEL 1 METRO NEGRO FINO 3 VIAS REF YS-100/N TECNO LITE' },
-    { codigo: '02760119', descripcion: 'RIEL 2 METROS NEGRO FINO 3 VIAS REF YS-200/N TECNO LITE' },
-    { codigo: '02850028', descripcion: 'SPOT RIEL GU10 NEGRO SORAL CON BOMBILLO REF LSL30300NE CIGLA-DRITE' },
-    { codigo: '02060628', descripcion: 'BALA LED 12W PANEL REDONDO 6500K TECNO LITE' },
-    { codigo: '02910118', descripcion: 'TUBO LED 18W T8 120 CTMS 6500K VIDRIO OPALIZADO TECNO LITE' },
-    { codigo: '02910106', descripcion: 'TUBO LED 18W T8 120 CTMS 6500K VIDRIO OPALIZADO MERCURY' },
+    // FECL168656 (4 ítems de bodega -> caerán en los 4 pisos distintos)
     { codigo: '02220394', descripcion: 'BOMBILLO LED 7W GU10 4000K (6W) TECNO LITE' },
     { codigo: '02760094', descripcion: 'RIEL 1 METRO BLANCO FINO DRITE CIGLA' },
     { codigo: '02790004', descripcion: 'SOCKET GU10 DE ALTA ESPECIFICACION' },
-    { codigo: '02850027', descripcion: 'SPOT RIEL GU10 BLANCO SORAL CON BOMBILLO REF LSL30300WH CIGLA-DRITE' }
+    { codigo: '02850027', descripcion: 'SPOT RIEL GU10 BLANCO SORAL CON BOMBILLO REF LSL30300WH CIGLA-DRITE' },
+    // FECL164695 y FECL164664 (3 ítems -> caerán en 3 pisos distintos)
+    { codigo: '02760218', descripcion: 'RIEL 1 METRO NEGRO FINO 3 VIAS REF YS-100/N TECNO LITE' },
+    { codigo: '02760119', descripcion: 'RIEL 2 METROS NEGRO FINO 3 VIAS REF YS-200/N TECNO LITE' },
+    { codigo: '02850028', descripcion: 'SPOT RIEL GU10 NEGRO SORAL CON BOMBILLO REF LSL30300NE CIGLA-DRITE' },
+    // FECL167586 y FECL167588 (2 ítems)
+    { codigo: '02060628', descripcion: 'BALA LED 12W PANEL REDONDO 6500K TECNO LITE' },
+    { codigo: '02910118', descripcion: 'TUBO LED 18W T8 120 CTMS 6500K VIDRIO OPALIZADO TECNO LITE' },
+    // FECL168459 (1 ítem)
+    { codigo: '02910106', descripcion: 'TUBO LED 18W T8 120 CTMS 6500K VIDRIO OPALIZADO MERCURY' }
   ];
 
-  // Agrupar estanterías por piso para distribuirlos bien por todo el edificio
-  const porPiso = {};
-  estanterias.forEach((e) => {
-    if (!porPiso[e.piso]) porPiso[e.piso] = [];
-    porPiso[e.piso].push(e);
-  });
-  const pisosDisponibles = Object.keys(porPiso);
+  // Si solo algunos de los 4 pisos tienen estanterías dibujadas, priorizar los pisos que ya tienen estanterías
+  // salvo que ninguno tenga, en cuyo caso reparte entre los 4 pisos objetivo.
+  const pisosConEst = pisosShuffled.filter((p) => porPiso[p].length > 0);
+  const pisosParaAsignar = pisosConEst.length >= 2 ? pisosConEst : pisosShuffled;
 
   const asignados = [];
   itemsPiloto.forEach((it, idx) => {
-    const piso = pisosDisponibles[idx % pisosDisponibles.length];
-    const pool = porPiso[piso];
-    const est = pool[Math.floor(Math.random() * pool.length)];
-    const maxFilas = Math.max(1, Number(est.filas || 2));
-    const maxCols = Math.max(1, Number(est.columnas || 5));
+    const piso = pisosParaAsignar[idx % pisosParaAsignar.length];
+    const pool = porPiso[piso] || [];
+    const est = pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : null;
+
+    const maxFilas = est ? Math.max(1, Number(est.filas || 2)) : 2;
+    const maxCols = est ? Math.max(1, Number(est.columnas || 5)) : 5;
     const letra = String.fromCharCode(65 + Math.floor(Math.random() * maxFilas));
     const col = String(1 + Math.floor(Math.random() * maxCols));
-    const numLado = String(est.numero_lado || '1').trim();
+    const numLado = est ? String(est.numero_lado || '1').trim() : String(1 + Math.floor(Math.random() * 4));
     const nom = `${numLado}-${letra}${col}`.toUpperCase();
 
     guardarProductoCatalogo({
       codigo: it.codigo,
       descripcion: it.descripcion,
       piso: piso,
-      estanteria_id: est.estanteria_id,
+      estanteria_id: est ? est.estanteria_id : '',
       nivel: letra,
       ubicacion: col,
       nomenclatura: nom
     });
 
-    asignados.push({ codigo: it.codigo, piso: piso, nomenclatura: nom });
+    asignados.push({
+      codigo: it.codigo,
+      descripcion: it.descripcion,
+      piso: piso,
+      estanteria_id: est ? est.estanteria_id : '',
+      nomenclatura: nom
+    });
   });
 
+  PropertiesService.getScriptProperties().setProperty('SEED_PILOTO_S1_345_V1', 'DONE');
   return { ok: true, assigned: asignados.length, detalle: asignados };
+}
+
+/**
+ * Ejecuta el sembrado piloto una única vez automáticamente si aún no se ha ejecutado.
+ */
+function ensurePilotoSeedOnce() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('SEED_PILOTO_S1_345_V1') === 'DONE') {
+    return false;
+  }
+  cargarPilotoFacturasDemo();
+  return true;
 }

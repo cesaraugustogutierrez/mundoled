@@ -8,11 +8,18 @@
     state: null,
     role: 'ALL',
     currentView: 'board',
+    floorKanbanOverride: false,
+    workingFacturaIds: new Set(),
+    startedEnProcesoIds: new Set(),
+    activeStopIdx: 0,
+    currentFloorRoute: null,
+    novedadContext: null,
     selectedFacturas: new Set(),
     activeModalFacturaId: null,
     parsedPdfPayload: null,
     mapImagesCache: {}, // fileId -> dataUrl
-    pollTimer: null
+    pollTimer: null,
+    floorCanvasBound: false
   };
 
   window.addEventListener('DOMContentLoaded', () => {
@@ -128,7 +135,15 @@
   function onRoleChange() {
     APP.role = document.getElementById('roleSelect').value;
     localStorage.setItem('mundoled_role', APP.role);
+    APP.floorKanbanOverride = false;
+    APP.workingFacturaIds.clear();
+    APP.activeStopIdx = 0;
     clearBatchSelection();
+    renderBoard();
+  }
+
+  function toggleFloorKanbanOverride() {
+    APP.floorKanbanOverride = !APP.floorKanbanOverride;
     renderBoard();
   }
 
@@ -136,9 +151,558 @@
     return ['SOTANO', 'PISO_1', 'PISO_2', 'PISO_3', 'PISO_4', 'PISO_5'].includes(APP.role);
   }
 
+  /* ================== MODO OPERATIVO UNIFICADO DE PISO ================== */
+  function renderFloorWorkspace() {
+    if (!APP.state || !isFloorRole()) return;
+    const piso = APP.role;
+    document.getElementById('floorModeTitle').textContent = `📍 Recolección en ${pisoLabel(piso)}`;
+
+    const detallesPiso = (APP.state.detalles || []).filter((d) => d.piso === piso);
+    const itemsByFactura = {};
+    detallesPiso.forEach((d) => {
+      if (!itemsByFactura[d.factura_id]) itemsByFactura[d.factura_id] = [];
+      itemsByFactura[d.factura_id].push(d);
+    });
+
+    const facturasPiso = (APP.state.facturas || []).filter((f) => Boolean(itemsByFactura[f.factura_id]));
+    const isFloorFinished = (fId) => {
+      const arr = itemsByFactura[fId] || [];
+      return arr.length > 0 && arr.every((i) =>
+        i.estado === 'LISTO_DESPACHO' || i.estado === 'NOVEDAD_PISO' || i.estado === 'RECIBIDO_PICKING'
+      );
+    };
+
+    const pendingInvs = facturasPiso.filter((f) => !isFloorFinished(f.factura_id));
+    const finishedInvs = facturasPiso.filter((f) => isFloorFinished(f.factura_id));
+
+    // Limpiar workingFacturaIds que ya terminaron en este piso
+    Array.from(APP.workingFacturaIds).forEach((fId) => {
+      if (!pendingInvs.some((f) => f.factura_id === fId)) {
+        APP.workingFacturaIds.delete(fId);
+      }
+    });
+
+    // Auto-seleccionar la primera factura pendiente si no hay ninguna activa
+    if (APP.workingFacturaIds.size === 0 && pendingInvs.length > 0) {
+      APP.workingFacturaIds.add(pendingInvs[0].factura_id);
+      APP.activeStopIdx = 0;
+    }
+
+    const activeIds = Array.from(APP.workingFacturaIds);
+    const activeItems = detallesPiso.filter((d) =>
+      activeIds.includes(d.factura_id) &&
+      d.estado !== 'LISTO_DESPACHO' &&
+      d.estado !== 'RECIBIDO_PICKING'
+    );
+
+    // Pasar automáticamente ítems PENDIENTE de las facturas activas a EN_PROCESO una sola vez
+    const toMarkInProcess = activeItems.filter((i) => i.estado === 'PENDIENTE' && !APP.startedEnProcesoIds.has(i.detalle_id));
+    if (toMarkInProcess.length > 0) {
+      toMarkInProcess.forEach((i) => {
+        APP.startedEnProcesoIds.add(i.detalle_id);
+        i.estado = 'EN_PROCESO';
+      });
+      google.script.run.actualizarEstadoItems(
+        toMarkInProcess.map((i) => ({ detalleId: i.detalle_id, nuevoEstado: 'EN_PROCESO' }))
+      );
+    }
+
+    // Construir ruta (#1 más lejano -> regresando hacia Puerta)
+    const route = buildFloorRoute(piso, activeItems);
+    APP.currentFloorRoute = route;
+
+    if (APP.activeStopIdx >= route.stops.length) {
+      APP.activeStopIdx = Math.max(0, route.stops.length - 1);
+    }
+
+    const summaryBadge = document.getElementById('floorRouteSummaryBadge');
+    if (activeIds.length === 0) {
+      summaryBadge.textContent = 'Sin facturas pendientes en este piso 🎉';
+    } else if (activeIds.length === 1) {
+      const fObj = pendingInvs.find((x) => x.factura_id === activeIds[0]);
+      summaryBadge.textContent = `Trabajando en ${fObj ? fObj.numero_factura : '1 factura'} • ${route.stops.length} parada(s)`;
+    } else {
+      summaryBadge.textContent = `🚀 Ruta agrupada: ${activeIds.length} facturas • ${route.stops.length} parada(s)`;
+    }
+
+    bindFloorCanvasClickOnce();
+    drawFloorRouteOnCanvas('floorPickCanvas', piso, route, APP.activeStopIdx);
+    renderFloorActiveStopPanel(piso, route, activeItems);
+    renderFloorInvoicesBottomStrip(pendingInvs, finishedInvs, itemsByFactura);
+  }
+
+  function bindFloorCanvasClickOnce() {
+    if (APP.floorCanvasBound) return;
+    const canvas = document.getElementById('floorPickCanvas');
+    if (!canvas) return;
+    APP.floorCanvasBound = true;
+    canvas.addEventListener('click', (evt) => {
+      if (!APP.currentFloorRoute || !APP.currentFloorRoute.stops.length) return;
+      const rect = canvas.getBoundingClientRect();
+      const px = ((evt.clientX - rect.left) / rect.width) * 2000;
+      const py = ((evt.clientY - rect.top) / rect.height) * 2000;
+      const hitIdx = APP.currentFloorRoute.stops.findIndex((s) => Math.hypot(s.x - px, s.y - py) <= 56);
+      if (hitIdx >= 0) {
+        APP.activeStopIdx = hitIdx;
+        renderFloorWorkspace();
+      }
+    });
+  }
+
+  function stopStatusOf(stop) {
+    const allVisited = stop.items.every((i) => i.estado === 'RECOLECTADO' || i.estado === 'NOVEDAD_PISO');
+    const anyNov = stop.items.some((i) => i.estado === 'NOVEDAD_PISO');
+    if (!allVisited) return 'PENDING';
+    return anyNov ? 'NOVEDAD' : 'DONE';
+  }
+
+  function renderFloorActiveStopPanel(piso, route, activeItems) {
+    const panel = document.getElementById('floorActiveStopPanel');
+    if (!route.stops || route.stops.length === 0) {
+      panel.innerHTML = `
+        <div style="text-align:center; padding:30px 14px;">
+          <div style="font-size:40px; margin-bottom:8px;">🎉</div>
+          <h3 style="margin:0 0 6px;">Todo al día en ${pisoLabel(piso)}</h3>
+          <p style="font-size:13px; color:var(--trello-muted); margin:0;">
+            Cuando facturación cargue un nuevo pedido con ítems de tu piso, aparecerá aquí automáticamente con su ruta iluminada en verde.
+          </p>
+        </div>
+      `;
+      return;
+    }
+
+    const allStopsCompleted = route.stops.every((st) => stopStatusOf(st) !== 'PENDING');
+    const stop = route.stops[APP.activeStopIdx] || route.stops[0];
+
+    // Barra de píldoras de paradas (#1, #2, #3...)
+    const pillsHtml = route.stops.map((st, idx) => {
+      const stState = stopStatusOf(st);
+      const cls = idx === APP.activeStopIdx ? 'active' : (stState === 'DONE' ? 'done' : (stState === 'NOVEDAD' ? 'novedad' : ''));
+      const icon = stState === 'DONE' ? '✓ ' : (stState === 'NOVEDAD' ? '⚠️ ' : '');
+      return `<button class="stop-pill ${cls}" onclick="selectFloorStop(${idx})">${icon}#${idx + 1} ${escapeHtml(st.label)}</button>`;
+    }).join('');
+
+    // Bloque final de Confirmar Entrega en Puerta cuando todas las paradas ya fueron visitadas
+    let doorBannerHtml = '';
+    if (allStopsCompleted) {
+      const nRecolectados = activeItems.filter((i) => i.estado === 'RECOLECTADO').length;
+      const nNovedades = activeItems.filter((i) => i.estado === 'NOVEDAD_PISO').length;
+      doorBannerHtml = `
+        <div style="background:#E3FCEF; border:2px solid #36B37E; border-radius:10px; padding:14px; margin-bottom:14px; text-align:center;">
+          <div style="font-size:15px; font-weight:900; color:#006644; margin-bottom:4px;">
+            🏁 ¡Recorrido completado! (${nRecolectados} tomado(s)${nNovedades ? ' • ' + nNovedades + ' con novedad' : ''})
+          </div>
+          <div style="font-size:12px; color:#006644; margin-bottom:10px;">
+            Lleva los productos a la <strong>🚪 Puerta / Zona de Entrega</strong> y confirma para avisar a Picking y a los demás pisos:
+          </div>
+          <button class="btn btn-success btn-lg-pick" style="width:100%; background:#00875A;" onclick="confirmFloorDeliveryAtDoor()">
+            🚪 Confirmar Entrega en Puerta (Listo para Despacho)
+          </button>
+        </div>
+      `;
+    }
+
+    // Dibujar cuadritos de la estantería activa iluminando en verde la(s) casilla(s) objetivo
+    const rackGridHtml = renderPickingRackCellsGrid(stop);
+
+    // Agrupar ítems de esta parada por código (ideal si hay varias facturas agrupadas)
+    const byCode = {};
+    stop.items.forEach((it) => {
+      if (!byCode[it.codigo]) {
+        byCode[it.codigo] = { codigo: it.codigo, descripcion: it.descripcion, nomenclatura: it.nomenclatura, totalCant: 0, lines: [] };
+      }
+      byCode[it.codigo].totalCant += Number(it.cantidad || 1);
+      byCode[it.codigo].lines.push(it);
+    });
+
+    const itemsCardsHtml = Object.values(byCode).map((grp) => `
+      <div style="background:#FAFBFC; border:1px solid #DFE1E6; border-left:4px solid #36B37E; border-radius:8px; padding:10px; margin-top:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+          <div>
+            <div style="font-size:12px; color:#006644; font-weight:900;">📍 Casilla: ${escapeHtml(grp.nomenclatura || 'Sin casilla')}</div>
+            <div style="font-weight:800; font-size:14px; margin-top:2px;"><code>${escapeHtml(grp.codigo)}</code> — ${escapeHtml(grp.descripcion)}</div>
+          </div>
+          <div style="background:#00875A; color:#fff; padding:5px 10px; border-radius:8px; font-size:16px; font-weight:900; white-space:nowrap;">
+            Tomar: ${grp.totalCant}
+          </div>
+        </div>
+        <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:6px;">
+          ${grp.lines.map((ln) => {
+            const stBadge = ln.estado === 'RECOLECTADO'
+              ? '✅ Tomado'
+              : (ln.estado === 'NOVEDAD_PISO' ? '⚠️ ' + escapeHtml(ln.nota_error || 'Novedad') : '⏳ Pendiente');
+            return `<span style="font-size:11px; background:#fff; border:1px solid #DFE1E6; border-radius:5px; padding:3px 7px;">
+              <strong>${escapeHtml(ln.numero_factura)}:</strong> ${ln.cantidad} ${escapeHtml(ln.unidad)} (${stBadge})
+              ${ln.estado === 'REABIERTO' && ln.nota_error ? `<strong style="color:#BF2600;"> • Devuelto: ${escapeHtml(ln.nota_error)}</strong>` : ''}
+            </span>`;
+          }).join('')}
+        </div>
+      </div>
+    `).join('');
+
+    const stStatus = stopStatusOf(stop);
+
+    panel.innerHTML = `
+      <div class="stop-pills-bar">${pillsHtml}</div>
+      ${doorBannerHtml}
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="margin:0;">Parada #${APP.activeStopIdx + 1} de ${route.stops.length}: ${escapeHtml(stop.label)}</h3>
+        <span style="font-size:12px; font-weight:800; color:${stStatus === 'DONE' ? '#00875A' : (stStatus === 'NOVEDAD' ? '#BF2600' : '#0079BF')};">
+          ${stStatus === 'DONE' ? '✓ YA TOMADO' : (stStatus === 'NOVEDAD' ? '⚠️ CON NOVEDAD' : '⚡ POR RECOGER')}
+        </span>
+      </div>
+      ${rackGridHtml}
+      <div>${itemsCardsHtml}</div>
+      <div class="pick-action-row">
+        <button class="btn btn-success btn-lg-pick" onclick="acceptCurrentFloorStop()">
+          ✅ Aceptar (Ya lo tomé)
+        </button>
+        <button class="btn btn-danger btn-lg-pick" onclick="openNovedadModalForStop()">
+          ⚠️ Novedad
+        </button>
+      </div>
+    `;
+  }
+
+  function renderPickingRackCellsGrid(stop) {
+    const rack = stop.rect;
+    if (!rack) return '';
+    const filas = Math.max(1, Number(rack.filas || 1));
+    const cols = Math.max(1, Number(rack.columnas || 1));
+    const numEst = String(rack.numero_lado || '').trim();
+    let subs = {};
+    try { subs = rack.subdivisiones_json ? JSON.parse(rack.subdivisiones_json) : {}; } catch (e) {}
+
+    const targetNoms = new Set(stop.items.map((i) => String(i.nomenclatura || '').toUpperCase()));
+    const doneNoms = new Set(
+      stop.items.filter((i) => i.estado === 'RECOLECTADO').map((i) => String(i.nomenclatura || '').toUpperCase())
+    );
+
+    let html = `<div style="margin-top:10px; padding:8px; background:#FAFBFC; border:1px solid #DFE1E6; border-radius:8px;">
+      <div style="font-size:11px; font-weight:700; color:var(--trello-muted); margin-bottom:6px;">
+        Esquema de posiciones en ${escapeHtml(rack.etiqueta || 'Est. ' + numEst)} (casilla iluminada en verde):
+      </div>
+      <div style="overflow-x:auto;"><div style="display:grid; grid-template-columns: repeat(${cols}, minmax(54px, 1fr)); gap:4px;">`;
+
+    const activeSubParents = [];
+    for (let f = filas - 1; f >= 0; f--) {
+      const letra = String.fromCharCode(65 + Math.min(25, f));
+      for (let c = cols; c >= 1; c--) {
+        const baseNom = `${numEst}-${letra}${c}`.toUpperCase();
+        const isExactTarget = targetNoms.has(baseNom);
+        const isSubTarget = Array.from(targetNoms).some((n) => n.startsWith(baseNom + '-'));
+        if (isSubTarget && subs[baseNom]) activeSubParents.push(baseNom);
+        const isTarget = isExactTarget || isSubTarget;
+        const isDone = isTarget && (doneNoms.has(baseNom) || Array.from(doneNoms).some((n) => n.startsWith(baseNom + '-')));
+        const cls = isDone ? 'done-cell' : (isTarget ? 'target-cell' : '');
+
+        html += `<div class="pick-cell-box ${cls}">${escapeHtml(baseNom)}</div>`;
+      }
+    }
+    html += `</div></div>`;
+
+    // Si la casilla objetivo está subdividida (ej: 3-A2-B3), mostrar también los cuadritos de la subdivisión iluminados
+    activeSubParents.forEach((baseNom) => {
+      const sub = subs[baseNom];
+      if (!sub) return;
+      html += `<div style="margin-top:8px; padding-top:6px; border-top:1px dashed #DFE1E6;">
+        <div style="font-size:11px; font-weight:700; margin-bottom:4px;">Subdivisión dentro de ${escapeHtml(baseNom)}:</div>
+        <div style="display:grid; grid-template-columns: repeat(${sub.cols}, minmax(52px, 1fr)); gap:4px;">`;
+      for (let sf = sub.filas - 1; sf >= 0; sf--) {
+        const sl = String.fromCharCode(65 + Math.min(25, sf));
+        for (let sc = sub.cols; sc >= 1; sc--) {
+          const subNom = `${baseNom}-${sl}${sc}`.toUpperCase();
+          const hit = targetNoms.has(subNom);
+          const done = doneNoms.has(subNom);
+          html += `<div class="pick-cell-box ${done ? 'done-cell' : (hit ? 'target-cell' : '')}">${escapeHtml(subNom)}</div>`;
+        }
+      }
+      html += `</div></div>`;
+    });
+
+    html += `</div>`;
+    return html;
+  }
+
+  function selectFloorStop(idx) {
+    APP.activeStopIdx = idx;
+    renderFloorWorkspace();
+  }
+
+  function advanceToNextPendingStop() {
+    if (!APP.currentFloorRoute) return;
+    const stops = APP.currentFloorRoute.stops;
+    for (let offset = 1; offset <= stops.length; offset++) {
+      const candidate = (APP.activeStopIdx + offset) % stops.length;
+      if (stopStatusOf(stops[candidate]) === 'PENDING') {
+        APP.activeStopIdx = candidate;
+        return;
+      }
+    }
+  }
+
+  function acceptCurrentFloorStop() {
+    if (!APP.currentFloorRoute || !APP.currentFloorRoute.stops.length) return;
+    const stop = APP.currentFloorRoute.stops[APP.activeStopIdx];
+    if (!stop) return;
+
+    const updates = stop.items.map((it) => {
+      it.estado = 'RECOLECTADO';
+      it.nota_error = '';
+      return { detalleId: it.detalle_id, nuevoEstado: 'RECOLECTADO' };
+    });
+
+    advanceToNextPendingStop();
+    renderFloorWorkspace();
+
+    setSyncStatus('Guardando parada...', '#F2D600');
+    google.script.run
+      .withSuccessHandler(() => setSyncStatus('En vivo', '#61BD4F'))
+      .withFailureHandler((err) => alert('Error guardando parada: ' + err.message))
+      .actualizarEstadoItems(updates);
+  }
+
+  function openNovedadModalForStop() {
+    if (!APP.currentFloorRoute || !APP.currentFloorRoute.stops.length) return;
+    const stop = APP.currentFloorRoute.stops[APP.activeStopIdx];
+    if (!stop) return;
+
+    APP.novedadContext = {
+      stop: stop,
+      selectedType: 'SIN_STOCK'
+    };
+
+    const totalReq = stop.items.reduce((a, i) => a + Number(i.cantidad || 1), 0);
+    document.getElementById('novedadModalSubtitle').textContent =
+      `Parada #${APP.activeStopIdx + 1} (${stop.label}) • ${stop.items.map((x) => x.codigo).join(', ')}`;
+
+    document.getElementById('novedadModalBody').innerHTML = `
+      <div>
+        <button type="button" class="novedad-opt-btn selected" data-ntype="SIN_STOCK" onclick="selectNovedadType('SIN_STOCK', this)">
+          🚫 Sin stock en ubicación
+        </button>
+        <button type="button" class="novedad-opt-btn" data-ntype="INCOMPLETO" onclick="selectNovedadType('INCOMPLETO', this)">
+          📉 Cantidad incompleta (hay menos unidades)
+        </button>
+        <div id="novedadCantWrap" style="display:none; margin:0 0 10px 6px;">
+          <label style="font-size:12px; font-weight:700;">¿Cuántas unidades sí encontraste? (de ${totalReq} solicitadas):
+            <input type="number" id="novedadCantEncontrada" min="0" max="${totalReq}" value="0" class="search-input" style="width:100px; margin-left:6px;">
+          </label>
+        </div>
+        <button type="button" class="novedad-opt-btn" data-ntype="AVERIADO" onclick="selectNovedadType('AVERIADO', this)">
+          🛠️ Producto averiado / dañado
+        </button>
+        <button type="button" class="novedad-opt-btn" data-ntype="OTRA" onclick="selectNovedadType('OTRA', this)">
+          ✏️ Otra novedad (escribir motivo)
+        </button>
+        <textarea id="novedadNotaExtra" rows="2" class="search-input" style="width:100%; margin-top:4px;" placeholder="Nota adicional para Zona de Picking (opcional)..."></textarea>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
+          <button class="btn btn-light" onclick="closeNovedadModal()">Cancelar</button>
+          <button class="btn btn-danger" onclick="confirmNovedadForStop()">⚠️ Guardar Novedad y Continuar</button>
+        </div>
+      </div>
+    `;
+    document.getElementById('novedadModal').classList.add('open');
+  }
+
+  function selectNovedadType(ntype, btnEl) {
+    if (!APP.novedadContext) return;
+    APP.novedadContext.selectedType = ntype;
+    document.querySelectorAll('#novedadModalBody .novedad-opt-btn').forEach((b) => b.classList.remove('selected'));
+    btnEl.classList.add('selected');
+    document.getElementById('novedadCantWrap').style.display = ntype === 'INCOMPLETO' ? 'block' : 'none';
+  }
+
+  function closeNovedadModal() {
+    APP.novedadContext = null;
+    document.getElementById('novedadModal').classList.remove('open');
+  }
+
+  function confirmNovedadForStop() {
+    if (!APP.novedadContext || !APP.novedadContext.stop) return;
+    const stop = APP.novedadContext.stop;
+    const ntype = APP.novedadContext.selectedType;
+    const extra = (document.getElementById('novedadNotaExtra').value || '').trim();
+    const totalReq = stop.items.reduce((a, i) => a + Number(i.cantidad || 1), 0);
+
+    let msgBase = 'Sin stock en ubicación';
+    if (ntype === 'INCOMPLETO') {
+      const found = document.getElementById('novedadCantEncontrada').value || '0';
+      msgBase = `Cantidad incompleta (encontró ${found} de ${totalReq})`;
+    } else if (ntype === 'AVERIADO') {
+      msgBase = 'Producto averiado / dañado';
+    } else if (ntype === 'OTRA') {
+      msgBase = extra || 'Novedad reportada en piso';
+    }
+    const fullNote = `[${pisoLabel(APP.role)}] ${msgBase}${extra && ntype !== 'OTRA' ? ' - ' + extra : ''}`;
+
+    const updates = stop.items.map((it) => {
+      it.estado = 'NOVEDAD_PISO';
+      it.nota_error = fullNote;
+      return { detalleId: it.detalle_id, nuevoEstado: 'NOVEDAD_PISO', notaError: fullNote };
+    });
+
+    closeNovedadModal();
+    advanceToNextPendingStop();
+    renderFloorWorkspace();
+
+    setSyncStatus('Enviando novedad a Picking...', '#F2D600');
+    google.script.run
+      .withSuccessHandler(() => manualSync())
+      .withFailureHandler((err) => alert('Error guardando novedad: ' + err.message))
+      .actualizarEstadoItems(updates);
+  }
+
+  function confirmFloorDeliveryAtDoor() {
+    const piso = APP.role;
+    const activeIds = Array.from(APP.workingFacturaIds);
+    const itemsToDeliver = (APP.state.detalles || []).filter((d) =>
+      d.piso === piso &&
+      activeIds.includes(d.factura_id) &&
+      d.estado === 'RECOLECTADO'
+    );
+
+    const updates = itemsToDeliver.map((it) => {
+      it.estado = 'LISTO_DESPACHO';
+      return { detalleId: it.detalle_id, nuevoEstado: 'LISTO_DESPACHO' };
+    });
+
+    APP.workingFacturaIds.clear();
+    APP.activeStopIdx = 0;
+    renderFloorWorkspace();
+
+    if (updates.length > 0) {
+      setSyncStatus('Confirmando entrega en puerta...', '#F2D600');
+      google.script.run
+        .withSuccessHandler(() => manualSync())
+        .withFailureHandler((err) => alert('Error confirmando entrega: ' + err.message))
+        .actualizarEstadoItems(updates);
+    } else {
+      manualSync();
+    }
+  }
+
+  function renderFloorInvoicesBottomStrip(pendingInvs, finishedInvs, itemsByFactura) {
+    const strip = document.getElementById('floorInvoicesStrip');
+    const ctrl = document.getElementById('floorGroupControls');
+
+    if (pendingInvs.length >= 2) {
+      const allGrouped = pendingInvs.every((f) => APP.workingFacturaIds.has(f.factura_id));
+      ctrl.innerHTML = allGrouped
+        ? `<button class="btn btn-warning btn-sm" onclick="ungroupFloorInvoices()">✕ Trabajar solo 1 factura</button>`
+        : `<button class="btn btn-primary btn-sm" onclick="groupAllPendingFloorInvoices()">🚀 Agrupar las ${pendingInvs.length} facturas pendientes en 1 recorrido</button>`;
+    } else {
+      ctrl.innerHTML = '';
+    }
+
+    const allCards = pendingInvs.concat(finishedInvs.slice(0, 6));
+    if (allCards.length === 0) {
+      strip.innerHTML = '<div style="font-size:13px; color:var(--trello-muted); padding:8px;">No hay facturas registradas para este piso todavía.</div>';
+      return;
+    }
+
+    strip.innerHTML = allCards.map((f) => {
+      const myItems = itemsByFactura[f.factura_id] || [];
+      const isWorking = APP.workingFacturaIds.has(f.factura_id);
+      const isDone = myItems.every((i) => i.estado === 'LISTO_DESPACHO' || i.estado === 'NOVEDAD_PISO' || i.estado === 'RECIBIDO_PICKING');
+      const tomados = myItems.filter((i) => i.estado === 'RECOLECTADO' || i.estado === 'LISTO_DESPACHO' || i.estado === 'RECIBIDO_PICKING').length;
+      const novs = myItems.filter((i) => i.estado === 'NOVEDAD_PISO' || i.estado === 'REABIERTO').length;
+      const hora = f.ts_enviado ? new Date(f.ts_enviado).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }) : '';
+
+      return `
+        <div class="floor-inv-card ${isWorking ? 'working-now' : ''} ${isDone ? 'floor-done' : ''}"
+          onclick="${isDone ? `openCardModal('${f.factura_id}')` : `selectSingleFloorInvoice('${f.factura_id}')`}">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:5px;">
+            <strong style="font-size:15px;">${escapeHtml(f.numero_factura)}</strong>
+            ${isWorking
+              ? `<span class="working-badge">⚡ Trabajando ahora</span>`
+              : (isDone ? `<span class="label-pill lbl-PISO_4">✔ Entregado en puerta</span>` : `<span style="font-size:11px; color:var(--trello-muted);">🕒 ${hora}</span>`)}
+          </div>
+          <div style="font-size:12px; color:var(--trello-muted); margin-bottom:8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+            ${escapeHtml(f.cliente)}
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+            <span style="font-size:12px; font-weight:700;">
+              📦 Mi piso: ${tomados}/${myItems.length}
+              ${novs > 0 ? `<span style="color:#BF2600;"> • ⚠️ ${novs} nov.</span>` : ''}
+            </span>
+            <div style="display:flex; gap:5px;" onclick="event.stopPropagation();">
+              ${!isDone ? `
+                <button class="btn ${isWorking ? 'btn-primary' : 'btn-light'} btn-sm"
+                  onclick="toggleGroupFloorInvoice('${f.factura_id}')"
+                  title="Incluir o quitar esta factura del recorrido agrupado">
+                  ${isWorking ? '✓ En ruta' : '➕ Agrupar'}
+                </button>
+              ` : ''}
+              <button class="btn btn-light btn-sm" onclick="openCardModal('${f.factura_id}')" title="Ver todos los pisos">👁️</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function selectSingleFloorInvoice(facturaId) {
+    APP.workingFacturaIds = new Set([facturaId]);
+    APP.activeStopIdx = 0;
+    renderFloorWorkspace();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function toggleGroupFloorInvoice(facturaId) {
+    if (APP.workingFacturaIds.has(facturaId)) {
+      if (APP.workingFacturaIds.size > 1) {
+        APP.workingFacturaIds.delete(facturaId);
+      }
+    } else {
+      APP.workingFacturaIds.add(facturaId);
+    }
+    APP.activeStopIdx = 0;
+    renderFloorWorkspace();
+  }
+
+  function groupAllPendingFloorInvoices() {
+    const piso = APP.role;
+    const detallesPiso = (APP.state.detalles || []).filter((d) => d.piso === piso);
+    const pendingFacturaIds = new Set();
+    detallesPiso.forEach((d) => {
+      if (d.estado !== 'LISTO_DESPACHO' && d.estado !== 'NOVEDAD_PISO' && d.estado !== 'RECIBIDO_PICKING') {
+        pendingFacturaIds.add(d.factura_id);
+      }
+    });
+    APP.workingFacturaIds = pendingFacturaIds;
+    APP.activeStopIdx = 0;
+    renderFloorWorkspace();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function ungroupFloorInvoices() {
+    const first = Array.from(APP.workingFacturaIds)[0];
+    APP.workingFacturaIds = first ? new Set([first]) : new Set();
+    APP.activeStopIdx = 0;
+    renderFloorWorkspace();
+  }
+
   /* ================== TABLERO KANBAN ESTILO TRELLO ================== */
   function renderBoard() {
     if (!APP.state) return;
+
+    const floorContainer = document.getElementById('floorPickingContainer');
+    const kanbanContainer = document.getElementById('kanbanGeneralContainer');
+    const backBtn = document.getElementById('backToFloorWorkspaceBtn');
+
+    if (isFloorRole() && !APP.floorKanbanOverride) {
+      floorContainer.style.display = 'block';
+      kanbanContainer.style.display = 'none';
+      document.getElementById('batchBar').classList.remove('visible');
+      renderFloorWorkspace();
+      return;
+    }
+
+    floorContainer.style.display = 'none';
+    kanbanContainer.style.display = 'block';
+    if (backBtn) backBtn.style.display = isFloorRole() ? 'inline-flex' : 'none';
+
     const boardEl = document.getElementById('kanbanBoard');
     const query = (document.getElementById('searchBoard').value || '').trim().toLowerCase();
     const onlyMyFloor = document.getElementById('onlyMyFloorChk').checked;
@@ -191,7 +755,9 @@
 
   function renderKanbanCard(f, items) {
     const total = items.length || Number(f.total_items || 0);
-    const listos = items.filter((i) => i.estado === 'LISTO_DESPACHO' || i.estado === 'RECIBIDO_PICKING').length;
+    const listos = items.filter((i) =>
+      i.estado === 'LISTO_DESPACHO' || i.estado === 'NOVEDAD_PISO' || i.estado === 'RECIBIDO_PICKING'
+    ).length;
     const pct = total > 0 ? Math.round((listos / total) * 100) : 0;
 
     // Agrupar estado por piso para etiquetas Trello
@@ -199,13 +765,13 @@
     let sinUbic = 0;
     let errores = 0;
     items.forEach((it) => {
-      if (it.estado === 'REABIERTO') errores++;
+      if (it.estado === 'REABIERTO' || it.estado === 'NOVEDAD_PISO' || it.nota_error) errores++;
       if (it.estado === 'SIN_UBICACION' || !it.piso) {
         sinUbic++;
       } else {
         if (!pisosMap[it.piso]) pisosMap[it.piso] = { total: 0, listos: 0 };
         pisosMap[it.piso].total++;
-        if (it.estado === 'LISTO_DESPACHO' || it.estado === 'RECIBIDO_PICKING') {
+        if (it.estado === 'LISTO_DESPACHO' || it.estado === 'NOVEDAD_PISO' || it.estado === 'RECIBIDO_PICKING') {
           pisosMap[it.piso].listos++;
         }
       }
@@ -222,12 +788,12 @@
       return `<span class="label-pill lbl-${pId} ${done ? 'done-floor' : ''}">${shortName} (${info.listos}/${info.total})</span>`;
     }).join('') +
       (sinUbic > 0 ? `<span class="label-pill lbl-SIN">Sin ubic. (${sinUbic})</span>` : '') +
-      (errores > 0 ? `<span class="label-pill lbl-ERR">Novedad (${errores})</span>` : '');
+      (errores > 0 ? `<span class="label-pill lbl-ERR">⚠️ Novedad (${errores})</span>` : '');
 
     const hora = f.ts_enviado ? new Date(f.ts_enviado).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }) : '';
 
     return `
-      <div class="t-card ${hasMyFloor ? 'has-my-floor' : ''} ${f.estado === 'REABIERTO' ? 'has-error' : ''}" onclick="openCardModal('${f.factura_id}')">
+      <div class="t-card ${hasMyFloor ? 'has-my-floor' : ''} ${(f.estado === 'REABIERTO' || errores > 0) ? 'has-error' : ''}" onclick="openCardModal('${f.factura_id}')">
         <div class="card-labels">${labelsHtml}</div>
         <div class="card-title-row">
           <span class="card-num">${escapeHtml(f.numero_factura)}</span>
@@ -442,16 +1008,16 @@
 
     const rowsHtml = items.map((it) => {
       const isMine = myFloor && it.piso === myFloor;
-      const isErr = it.estado === 'REABIERTO';
+      const isErr = it.estado === 'REABIERTO' || it.estado === 'NOVEDAD_PISO' || Boolean(it.nota_error);
       let actionBtn = '';
 
-      if (it.estado === 'PENDIENTE' || it.estado === 'EN_PROCESO' || it.estado === 'REABIERTO') {
+      if (it.estado === 'PENDIENTE' || it.estado === 'EN_PROCESO' || it.estado === 'RECOLECTADO' || it.estado === 'REABIERTO') {
         actionBtn += `<button class="btn btn-success btn-sm" onclick="updateSingleItem('${it.detalle_id}', 'LISTO_DESPACHO')">✅ Listo</button> `;
       }
-      if (it.estado === 'LISTO_DESPACHO' && (APP.role === 'PICKING' || APP.role === 'ALL')) {
+      if ((it.estado === 'LISTO_DESPACHO' || it.estado === 'NOVEDAD_PISO') && (APP.role === 'PICKING' || APP.role === 'ALL')) {
         actionBtn += `<button class="btn btn-primary btn-sm" onclick="updateSingleItem('${it.detalle_id}', 'RECIBIDO_PICKING')">📦 Recibido</button> `;
       }
-      if ((it.estado === 'LISTO_DESPACHO' || it.estado === 'RECIBIDO_PICKING') && (APP.role === 'PICKING' || APP.role === 'ALL')) {
+      if ((it.estado === 'LISTO_DESPACHO' || it.estado === 'NOVEDAD_PISO' || it.estado === 'RECIBIDO_PICKING') && (APP.role === 'PICKING' || APP.role === 'ALL')) {
         actionBtn += `<button class="btn btn-danger btn-sm" onclick="promptReabrirItem('${it.detalle_id}')">↩️ Reabrir</button>`;
       }
 
@@ -461,7 +1027,7 @@
           <td><code>${escapeHtml(it.codigo)}</code></td>
           <td>
             ${escapeHtml(it.descripcion)}
-            ${it.nota_error ? `<div style="color:#BF2600; font-size:11px; font-weight:700;">⚠️ Novedad: ${escapeHtml(it.nota_error)}</div>` : ''}
+            ${it.nota_error ? `<div style="color:#BF2600; font-size:12px; font-weight:800; margin-top:3px;">⚠️ Novedad: ${escapeHtml(it.nota_error)}</div>` : ''}
           </td>
           <td><strong>${it.cantidad}</strong> ${escapeHtml(it.unidad)}</td>
           <td>
@@ -474,11 +1040,27 @@
       `;
     }).join('');
 
+    const itemsConNovedad = items.filter((i) => i.estado === 'NOVEDAD_PISO' || i.estado === 'REABIERTO' || i.nota_error);
+    const novedadAlertBanner = itemsConNovedad.length > 0 ? `
+      <div style="background:#FFEBE6; border:2px solid #FF5630; border-radius:8px; padding:12px; margin-bottom:12px;">
+        <div style="font-weight:900; color:#BF2600; font-size:14px; margin-bottom:6px;">
+          ⚠️ Atención Picking — ${itemsConNovedad.length} novedad(es) reportada(s) en esta factura:
+        </div>
+        ${itemsConNovedad.map((n) => `
+          <div style="font-size:13px; color:#172B4D; padding:3px 0;">
+            • <strong>${pisoLabel(n.piso)}</strong> | <code>${escapeHtml(n.codigo)}</code> (${escapeHtml(n.descripcion)}):
+            <strong style="color:#BF2600;">${escapeHtml(n.nota_error || n.estado)}</strong>
+          </div>
+        `).join('')}
+      </div>
+    ` : '';
+
     // Selector de mapa dentro del modal (por defecto el piso actual o el primer piso con ítems)
     const pisosPresentes = [...new Set(items.map((i) => i.piso).filter(Boolean))];
     const mapFloor = (myFloor && pisosPresentes.includes(myFloor)) ? myFloor : (pisosPresentes[0] || '');
 
     document.getElementById('modalBody').innerHTML = `
+      ${novedadAlertBanner}
       <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
         ${quickActionsHtml}
       </div>
@@ -635,10 +1217,11 @@
     return { puerta: puerta, stops: ordered, estanterias: estanterias, driveFileId: plano.drive_file_id };
   }
 
-  function drawFloorRouteOnCanvas(canvasId, piso, route) {
+  function drawFloorRouteOnCanvas(canvasId, piso, route, activeStopIdxOpt) {
     const canvas = document.getElementById(canvasId);
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
+    const activeRackIds = new Set((route.stops || []).map((s) => s.estanteria_id));
 
     const drawOverlay = (img) => {
       ctx.clearRect(0, 0, 2000, 2000);
@@ -652,19 +1235,24 @@
         ctx.fillText('Plano de ' + pisoLabel(piso) + ' (sin imagen cargada aún)', 120, 120);
       }
 
-      // Dibujar rectángulos de estanterías, su frente y sus columnas
+      // Dibujar rectángulos: 50% de opacidad para estanterías SIN producto vs 100% verde intenso para las que SÍ tienen
       route.estanterias.forEach((e) => {
         const x = Number(e.x), y = Number(e.y), w = Number(e.width), h = Number(e.height);
         const frente = (e.frente_deg !== undefined && e.frente_deg !== '') ? Number(e.frente_deg) : (w >= h ? 0 : 90);
-        ctx.strokeStyle = 'rgba(2, 106, 167, 0.55)';
-        ctx.lineWidth = 4;
-        ctx.fillStyle = 'rgba(2, 106, 167, 0.08)';
+        const hasProduct = activeRackIds.has(e.estanteria_id);
+
+        ctx.save();
+        ctx.globalAlpha = hasProduct ? 1.0 : 0.45;
+
+        ctx.fillStyle = hasProduct ? 'rgba(54, 179, 126, 0.42)' : 'rgba(122, 134, 154, 0.16)';
+        ctx.strokeStyle = hasProduct ? '#00875A' : 'rgba(94, 108, 132, 0.65)';
+        ctx.lineWidth = hasProduct ? 9 : 3;
         ctx.fillRect(x, y, w, h);
         ctx.strokeRect(x, y, w, h);
 
         // Línea de frente
-        ctx.strokeStyle = 'rgba(255, 86, 48, 0.75)';
-        ctx.lineWidth = 7;
+        ctx.strokeStyle = hasProduct ? '#FF5630' : 'rgba(255, 86, 48, 0.5)';
+        ctx.lineWidth = hasProduct ? 9 : 5;
         ctx.beginPath();
         if (frente === 0) { ctx.moveTo(x, y + h); ctx.lineTo(x + w, y + h); }
         else if (frente === 90) { ctx.moveTo(x + w, y); ctx.lineTo(x + w, y + h); }
@@ -674,7 +1262,7 @@
 
         const cols = Math.max(1, Number(e.columnas || 1));
         if (cols > 1) {
-          ctx.strokeStyle = 'rgba(9, 30, 66, 0.35)';
+          ctx.strokeStyle = hasProduct ? 'rgba(0, 102, 68, 0.55)' : 'rgba(9, 30, 66, 0.3)';
           ctx.lineWidth = 2;
           for (let c = 1; c < cols; c++) {
             if (frente === 0 || frente === 180) {
@@ -688,6 +1276,14 @@
             }
           }
         }
+
+        ctx.fillStyle = hasProduct ? '#004D33' : '#42526E';
+        ctx.font = (hasProduct ? '900 30px' : 'bold 24px') + ' sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(e.etiqueta || e.numero_lado, x + w / 2, y + h / 2);
+
+        ctx.restore();
       });
 
       // Dibujar línea de ruta (1 -> 2 -> ... -> Puerta)
@@ -713,27 +1309,41 @@
       ctx.lineWidth = 6;
       ctx.strokeStyle = '#FFFFFF';
       ctx.stroke();
-      ctx.fillStyle = '#FFFFFF';
+      ctx.fillStyle = '#091E42';
       ctx.font = 'bold 28px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('PUERTA', route.puerta.x, route.puerta.y + 52);
+      ctx.fillText('🚪 PUERTA', route.puerta.x, route.puerta.y + 54);
 
-      // Dibujar PUNTOS VERDES numerados
+      // Dibujar PUNTOS VERDES numerados (con halo en la parada activa y check en las completadas)
       route.stops.forEach((s, idx) => {
+        const isCurrent = activeStopIdxOpt !== undefined && idx === activeStopIdxOpt;
+        const stState = typeof stopStatusOf === 'function' ? stopStatusOf(s) : 'PENDING';
+
+        if (isCurrent) {
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, 54, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(255, 171, 0, 0.45)';
+          ctx.fill();
+          ctx.lineWidth = 6;
+          ctx.strokeStyle = '#FF991F';
+          ctx.stroke();
+        }
+
         ctx.beginPath();
-        ctx.arc(s.x, s.y, 38, 0, Math.PI * 2);
-        ctx.fillStyle = '#36B37E';
+        ctx.arc(s.x, s.y, 40, 0, Math.PI * 2);
+        ctx.fillStyle = stState === 'NOVEDAD' ? '#FF5630' : (stState === 'DONE' ? '#00875A' : '#36B37E');
         ctx.fill();
         ctx.lineWidth = 7;
-        ctx.strokeStyle = '#FFFFFF';
+        ctx.strokeStyle = isCurrent ? '#FFAB00' : '#FFFFFF';
         ctx.stroke();
 
         ctx.fillStyle = '#FFFFFF';
-        ctx.font = 'bold 34px sans-serif';
+        ctx.font = '900 32px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(String(idx + 1), s.x, s.y);
+        const labelTxt = stState === 'DONE' ? (idx + 1) + '✓' : (stState === 'NOVEDAD' ? (idx + 1) + '!' : String(idx + 1));
+        ctx.fillText(labelTxt, s.x, s.y);
       });
     };
 

@@ -41,21 +41,71 @@
   </header>
 
   <main>
-    <!-- VISTA 1: TABLERO KANBAN TRELLO -->
+    <!-- VISTA 1: TABLERO KANBAN TRELLO + MODO OPERATIVO DE PISO -->
     <section id="view-board" class="view-section active">
-      <div class="board-toolbar">
-        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-          <input type="text" id="searchBoard" class="search-input" placeholder="Buscar factura, cliente o código..." oninput="renderBoard()">
-          <label style="font-size:13px; display:flex; align-items:center; gap:5px; cursor:pointer;">
-            <input type="checkbox" id="onlyMyFloorChk" onchange="renderBoard()"> Solo facturas con ítems de mi piso
-          </label>
+      <!-- MODO OPERATIVO UNIFICADO PARA PISOS (Sótano, Piso 1..5) -->
+      <div id="floorPickingContainer" style="display:none;">
+        <div class="panel" style="padding:10px 14px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <span id="floorModeTitle" style="font-size:16px; font-weight:800;">📍 Piso</span>
+            <span id="floorRouteSummaryBadge" style="font-size:12px; color:var(--trello-muted);"></span>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-light btn-sm" onclick="toggleFloorKanbanOverride()">📋 Ver Tablero General</button>
+            <button class="btn btn-light btn-sm" onclick="manualSync()">🔄 Actualizar</button>
+          </div>
         </div>
-        <div style="display:flex; gap:8px;">
-          <button class="btn btn-light btn-sm" onclick="manualSync()">🔄 Actualizar ahora</button>
+
+        <div class="floor-workspace">
+          <!-- Izquierda: Plano 2000x2000 con opacidad 50% en vacías y verde 100% numerado en activas -->
+          <div class="panel" style="padding:12px; margin-bottom:0;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; font-size:12px;">
+              <strong>🗺️ Mapa de Recorrido (#1 más lejano → Puerta)</strong>
+              <span style="color:var(--trello-muted);">🟢 Con producto | ⚪ 50% Sin producto</span>
+            </div>
+            <div class="map-viewport">
+              <canvas id="floorPickCanvas" class="map-canvas" width="2000" height="2000"></canvas>
+            </div>
+          </div>
+
+          <!-- Derecha: Cuadritos de la estantería activa + Botones Aceptar / Novedad / Confirmar Puerta -->
+          <div class="panel" id="floorActiveStopPanel" style="margin-bottom:0;"></div>
+        </div>
+
+        <!-- Abajo: Facturas del piso (resaltando la activa y permitiendo agrupar recorrido) -->
+        <div class="panel">
+          <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+            <div>
+              <h3 style="margin:0;">🧾 Facturas en mi Piso</h3>
+              <div style="font-size:12px; color:var(--trello-muted);">
+                Toca una factura para trabajarla, o marca <strong>➕ Agrupar</strong> en varias facturas para hacer un solo recorrido.
+              </div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;" id="floorGroupControls"></div>
+          </div>
+          <div id="floorInvoicesStrip" class="floor-invoices-grid"></div>
         </div>
       </div>
 
-      <div class="board-columns" id="kanbanBoard"></div>
+      <!-- TABLERO KANBAN GENERAL (Jefe de Almacén, Picking Piso 1, o vista general) -->
+      <div id="kanbanGeneralContainer">
+        <div class="board-toolbar">
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <button class="btn btn-primary btn-sm" id="backToFloorWorkspaceBtn" style="display:none;" onclick="toggleFloorKanbanOverride()">
+              ⬅️ Volver a Mi Pantalla de Recolección
+            </button>
+            <input type="text" id="searchBoard" class="search-input" placeholder="Buscar factura, cliente o código..." oninput="renderBoard()">
+            <label style="font-size:13px; display:flex; align-items:center; gap:5px; cursor:pointer;">
+              <input type="checkbox" id="onlyMyFloorChk" onchange="renderBoard()"> Solo facturas con ítems de mi piso
+            </label>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button class="btn btn-light btn-sm" onclick="manualSync()">🔄 Actualizar ahora</button>
+          </div>
+        </div>
+
+        <div class="board-columns" id="kanbanBoard"></div>
+      </div>
     </section>
 
     <!-- VISTA 2: CARGAR FACTURA PDF (ORIÓN PLUS) -->
@@ -338,6 +388,20 @@
         <button class="modal-close" onclick="closeBatchModal()">×</button>
       </div>
       <div id="batchModalBody"></div>
+    </div>
+  </div>
+
+  <!-- MODAL REPORTAR NOVEDAD EN PARADA DE PISO -->
+  <div id="novedadModal" class="modal-backdrop" onclick="if(event.target===this) closeNovedadModal()">
+    <div class="modal-box" style="max-width:480px;">
+      <div class="modal-header">
+        <div>
+          <h3 style="margin:0;">⚠️ Reportar Novedad en Estantería</h3>
+          <div style="font-size:12px; color:var(--trello-muted);" id="novedadModalSubtitle"></div>
+        </div>
+        <button class="modal-close" onclick="closeNovedadModal()">×</button>
+      </div>
+      <div id="novedadModalBody"></div>
     </div>
   </div>
 

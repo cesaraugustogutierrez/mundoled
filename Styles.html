@@ -472,6 +472,152 @@
     box-shadow: 0 0 0 4px rgba(54, 179, 126, 0.35);
   }
 
+  /* Vista unificada de Recolección de Piso */
+  .floor-workspace {
+    display: grid;
+    grid-template-columns: minmax(300px, 1.15fr) minmax(300px, 1fr);
+    gap: 14px;
+    align-items: start;
+    margin-bottom: 14px;
+  }
+  @media (max-width: 820px) {
+    .floor-workspace {
+      grid-template-columns: 1fr;
+    }
+  }
+  .stop-pills-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  .stop-pill {
+    border: 2px solid #DFE1E6;
+    background: #fff;
+    color: var(--trello-text);
+    border-radius: 20px;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .stop-pill.active {
+    background: #0079BF;
+    border-color: #005A8E;
+    color: #fff;
+    transform: scale(1.05);
+  }
+  .stop-pill.done {
+    background: #E3FCEF;
+    border-color: #36B37E;
+    color: #006644;
+  }
+  .stop-pill.novedad {
+    background: #FFEBE6;
+    border-color: #FF5630;
+    color: #BF2600;
+  }
+
+  .pick-cell-box {
+    padding: 7px 4px;
+    border-radius: 6px;
+    border: 2px solid #DFE1E6;
+    background: #F4F5F7;
+    color: #7A869A;
+    font-size: 11px;
+    text-align: center;
+    opacity: 0.6;
+  }
+  .pick-cell-box.target-cell {
+    opacity: 1;
+    background: #36B37E;
+    border-color: #006644;
+    color: #FFFFFF;
+    font-weight: 900;
+    box-shadow: 0 0 0 3px rgba(54, 179, 126, 0.35);
+    transform: scale(1.04);
+  }
+  .pick-cell-box.done-cell {
+    opacity: 0.9;
+    background: #ABF5D1;
+    border-color: #36B37E;
+    color: #006644;
+    font-weight: 800;
+  }
+
+  .pick-action-row {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .btn-lg-pick {
+    padding: 13px 16px;
+    font-size: 15px;
+    font-weight: 800;
+    justify-content: center;
+    border-radius: 8px;
+  }
+
+  /* Tarjetas inferiores de facturas del piso */
+  .floor-invoices-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(255px, 1fr));
+    gap: 10px;
+  }
+  .floor-inv-card {
+    background: #FFFFFF;
+    border: 2px solid #DFE1E6;
+    border-radius: 10px;
+    padding: 11px 12px;
+    cursor: pointer;
+    transition: all 0.15s;
+    position: relative;
+  }
+  .floor-inv-card:hover {
+    border-color: #B3D4FF;
+    box-shadow: 0 3px 8px rgba(9,30,66,0.14);
+  }
+  .floor-inv-card.working-now {
+    background: #E6F7FF;
+    border: 3px solid #0079BF;
+    box-shadow: 0 4px 14px rgba(0, 121, 191, 0.28);
+  }
+  .floor-inv-card.floor-done {
+    background: #F4F5F7;
+    opacity: 0.72;
+    border-color: #36B37E;
+  }
+  .working-badge {
+    display: inline-block;
+    background: #FF991F;
+    color: #091E42;
+    font-size: 10px;
+    font-weight: 900;
+    padding: 2px 7px;
+    border-radius: 10px;
+    text-transform: uppercase;
+  }
+
+  .novedad-opt-btn {
+    width: 100%;
+    text-align: left;
+    padding: 11px 13px;
+    margin-bottom: 8px;
+    border: 2px solid #DFE1E6;
+    border-radius: 8px;
+    background: #fff;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .novedad-opt-btn.selected {
+    border-color: #FF5630;
+    background: #FFEBE6;
+    color: #BF2600;
+  }
+
   /* Footer */
   footer {
     text-align: center;

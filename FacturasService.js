@@ -161,10 +161,19 @@ function actualizarEstadoItems(updates) {
 
       if (nuevoEstado === APP_CONFIG.ESTADOS_ITEM.EN_PROCESO && !row[colIdx.ts_en_proceso]) {
         row[colIdx.ts_en_proceso] = nowIso;
+      } else if (nuevoEstado === APP_CONFIG.ESTADOS_ITEM.RECOLECTADO) {
+        if (!row[colIdx.ts_en_proceso]) row[colIdx.ts_en_proceso] = nowIso;
+        if (prevEstado === APP_CONFIG.ESTADOS_ITEM.REABIERTO || prevEstado === APP_CONFIG.ESTADOS_ITEM.NOVEDAD_PISO) {
+          row[colIdx.nota_error] = '';
+        }
+      } else if (nuevoEstado === APP_CONFIG.ESTADOS_ITEM.NOVEDAD_PISO) {
+        if (!row[colIdx.ts_en_proceso]) row[colIdx.ts_en_proceso] = nowIso;
+        row[colIdx.ts_listo_despacho] = nowIso;
+        row[colIdx.nota_error] = String(upd.notaError || 'Novedad reportada en piso').trim();
+        row[colIdx.errores_count] = Number(row[colIdx.errores_count] || 0) + 1;
       } else if (nuevoEstado === APP_CONFIG.ESTADOS_ITEM.LISTO_DESPACHO) {
         if (!row[colIdx.ts_en_proceso]) row[colIdx.ts_en_proceso] = nowIso;
         row[colIdx.ts_listo_despacho] = nowIso;
-        // Limpiar nota de error previa si ya fue corregido
         if (prevEstado === APP_CONFIG.ESTADOS_ITEM.REABIERTO) {
           row[colIdx.nota_error] = '';
         }
@@ -251,11 +260,16 @@ function recalcularEstadoFactura(facturaId, nowIso) {
   const total = detalles.length;
   const listosOAvanzados = detalles.filter((d) =>
     d.estado === APP_CONFIG.ESTADOS_ITEM.LISTO_DESPACHO ||
+    d.estado === APP_CONFIG.ESTADOS_ITEM.NOVEDAD_PISO ||
     d.estado === APP_CONFIG.ESTADOS_ITEM.RECIBIDO_PICKING
   ).length;
   const recibidos = detalles.filter((d) => d.estado === APP_CONFIG.ESTADOS_ITEM.RECIBIDO_PICKING).length;
   const hayReabiertos = detalles.some((d) => d.estado === APP_CONFIG.ESTADOS_ITEM.REABIERTO);
-  const hayEnProceso = detalles.some((d) => d.estado === APP_CONFIG.ESTADOS_ITEM.EN_PROCESO);
+  const hayEnProceso = detalles.some((d) =>
+    d.estado === APP_CONFIG.ESTADOS_ITEM.EN_PROCESO ||
+    d.estado === APP_CONFIG.ESTADOS_ITEM.RECOLECTADO
+  );
+  const hayNovedadActiva = detalles.some((d) => d.estado === APP_CONFIG.ESTADOS_ITEM.NOVEDAD_PISO);
   const totalErrores = detalles.reduce((acc, d) => acc + Number(d.errores_count || 0), 0);
 
   let nuevoEstado = APP_CONFIG.ESTADOS_FACTURA.ENVIADO;
@@ -265,7 +279,7 @@ function recalcularEstadoFactura(facturaId, nowIso) {
     nuevoEstado = APP_CONFIG.ESTADOS_FACTURA.RECIBIDO_PICKING;
   } else if (listosOAvanzados === total) {
     nuevoEstado = APP_CONFIG.ESTADOS_FACTURA.LISTO_DESPACHO;
-  } else if (hayEnProceso || listosOAvanzados > 0 || recibidos > 0) {
+  } else if (hayEnProceso || listosOAvanzados > 0 || recibidos > 0 || hayNovedadActiva) {
     nuevoEstado = APP_CONFIG.ESTADOS_FACTURA.EN_PROCESO;
   }
 

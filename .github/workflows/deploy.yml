@@ -23,18 +23,23 @@ jobs:
           node-version: "20"
 
       - name: Configure clasp credentials
+        id: check_creds
         env:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
         run: |
           if [ -z "$CLASPRC_JSON" ]; then
-            echo "Error: CLASPRC_JSON secret is not set in GitHub repository settings."
-            exit 1
+            echo "CLASPRC_JSON secret not configured; skipping CI clasp deploy (handled locally)."
+            echo "has_creds=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
           chmod 600 "$HOME/.clasprc.json"
+          echo "has_creds=true" >> "$GITHUB_OUTPUT"
 
       - name: Push to Google Apps Script
+        if: steps.check_creds.outputs.has_creds == 'true'
         run: npx --yes @google/clasp@3.4.1 push --force
 
       - name: Update Web App Deployment
+        if: steps.check_creds.outputs.has_creds == 'true'
         run: npx --yes @google/clasp@3.4.1 deploy --deploymentId AKfycbzOYgb7iRfavkgaNcqVXtDDOxroDWnlvYcZljcGEJfJ7C4B7IaSgSmURtHb30vaANfPYw -d "Auto deploy ${{ github.sha }}"

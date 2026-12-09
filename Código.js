@@ -7,7 +7,13 @@ function onOpen() {
     .createMenu('⚡ Mundo LED')
     .addItem('Inicializar / Verificar Hojas', 'ensureSheetsSetup')
     .addItem('Dividir TODAS las estanterías (2 Niveles A-B × 5 Cols)', 'dividirTodas2x5Menu')
+    .addItem('Cargar y ubicar 10 Ítems Piloto aleatoriamente', 'cargarPilotoMenu')
     .addToUi();
+}
+
+function cargarPilotoMenu() {
+  const res = cargarPilotoFacturasDemo();
+  SpreadsheetApp.getUi().alert('Listo: se ubicaron ' + res.assigned + ' ítems piloto aleatoriamente en tus estanterías.');
 }
 
 function dividirTodas2x5Menu() {

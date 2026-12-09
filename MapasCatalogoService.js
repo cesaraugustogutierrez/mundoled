@@ -637,3 +637,63 @@ function toggleCodigoIgnorado(codigo, descripcion, ignorar) {
   }
   return { ok: true, ignorado: ignorar };
 }
+
+/**
+ * Carga los 10 ítems extraídos de las facturas piloto y los asigna aleatoriamente
+ * a las estanterías creadas (desde Sótano hasta Piso 5, incluyendo Pisos 1 y 2).
+ */
+function cargarPilotoFacturasDemo() {
+  ensureSheetsSetup();
+  const estanterias = sheetToObjects(APP_CONFIG.SHEETS.ESTANTERIAS);
+  if (estanterias.length === 0) {
+    throw new Error('Primero debes tener al menos una estantería dibujada en el mapa.');
+  }
+
+  const itemsPiloto = [
+    { codigo: '02760218', descripcion: 'RIEL 1 METRO NEGRO FINO 3 VIAS REF YS-100/N TECNO LITE' },
+    { codigo: '02760119', descripcion: 'RIEL 2 METROS NEGRO FINO 3 VIAS REF YS-200/N TECNO LITE' },
+    { codigo: '02850028', descripcion: 'SPOT RIEL GU10 NEGRO SORAL CON BOMBILLO REF LSL30300NE CIGLA-DRITE' },
+    { codigo: '02060628', descripcion: 'BALA LED 12W PANEL REDONDO 6500K TECNO LITE' },
+    { codigo: '02910118', descripcion: 'TUBO LED 18W T8 120 CTMS 6500K VIDRIO OPALIZADO TECNO LITE' },
+    { codigo: '02910106', descripcion: 'TUBO LED 18W T8 120 CTMS 6500K VIDRIO OPALIZADO MERCURY' },
+    { codigo: '02220394', descripcion: 'BOMBILLO LED 7W GU10 4000K (6W) TECNO LITE' },
+    { codigo: '02760094', descripcion: 'RIEL 1 METRO BLANCO FINO DRITE CIGLA' },
+    { codigo: '02790004', descripcion: 'SOCKET GU10 DE ALTA ESPECIFICACION' },
+    { codigo: '02850027', descripcion: 'SPOT RIEL GU10 BLANCO SORAL CON BOMBILLO REF LSL30300WH CIGLA-DRITE' }
+  ];
+
+  // Agrupar estanterías por piso para distribuirlos bien por todo el edificio
+  const porPiso = {};
+  estanterias.forEach((e) => {
+    if (!porPiso[e.piso]) porPiso[e.piso] = [];
+    porPiso[e.piso].push(e);
+  });
+  const pisosDisponibles = Object.keys(porPiso);
+
+  const asignados = [];
+  itemsPiloto.forEach((it, idx) => {
+    const piso = pisosDisponibles[idx % pisosDisponibles.length];
+    const pool = porPiso[piso];
+    const est = pool[Math.floor(Math.random() * pool.length)];
+    const maxFilas = Math.max(1, Number(est.filas || 2));
+    const maxCols = Math.max(1, Number(est.columnas || 5));
+    const letra = String.fromCharCode(65 + Math.floor(Math.random() * maxFilas));
+    const col = String(1 + Math.floor(Math.random() * maxCols));
+    const numLado = String(est.numero_lado || '1').trim();
+    const nom = `${numLado}-${letra}${col}`.toUpperCase();
+
+    guardarProductoCatalogo({
+      codigo: it.codigo,
+      descripcion: it.descripcion,
+      piso: piso,
+      estanteria_id: est.estanteria_id,
+      nivel: letra,
+      ubicacion: col,
+      nomenclatura: nom
+    });
+
+    asignados.push({ codigo: it.codigo, piso: piso, nomenclatura: nom });
+  });
+
+  return { ok: true, assigned: asignados.length, detalle: asignados };
+}

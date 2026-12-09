@@ -683,6 +683,22 @@
       .eliminarEstanteria(EDITOR.selectedRackId);
   }
 
+  function runCargarPilotoDemo() {
+    if (!confirm('¿Asignar aleatoriamente los 10 ítems de tus facturas piloto a las estanterías creadas?')) return;
+    setSyncStatus('Ubicando ítems piloto...', '#F2D600');
+    google.script.run
+      .withSuccessHandler((res) => {
+        alert(`🎲 ¡Listo! Se ubicaron ${res.assigned} ítems piloto aleatoriamente:\n` +
+          res.detalle.map((d) => `${d.codigo} → ${pisoLabel(d.piso)} (${d.nomenclatura})`).join('\n'));
+        manualSync();
+      })
+      .withFailureHandler((err) => {
+        setSyncStatus('Error', '#EB5A46');
+        alert('Error: ' + err.message);
+      })
+      .cargarPilotoFacturasDemo();
+  }
+
   function applyAllRacks2x5() {
     if (!confirm('¿Aplicar 2 niveles (A, B) y 5 columnas (1..5) a TODAS las estanterías creadas?')) return;
     (APP.state.estanterias || []).forEach((r) => {

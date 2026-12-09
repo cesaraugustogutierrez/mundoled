@@ -25,6 +25,8 @@
       <select id="roleSelect" class="role-select" onchange="onRoleChange()">
         <option value="ALL">👁️ Todos / Jefe Almacén</option>
         <option value="SOTANO">🟣 Sótano (Almacén)</option>
+        <option value="PISO_1">🩵 Piso 1 (Sala de Ventas)</option>
+        <option value="PISO_2">🩷 Piso 2 (Exhibición)</option>
         <option value="PISO_3">🔵 Piso 3 (Bodega)</option>
         <option value="PISO_4">🟢 Piso 4 (Bodega)</option>
         <option value="PISO_5">🟠 Piso 5 (Bodega)</option>
@@ -114,6 +116,8 @@
           <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
             <select id="editorPisoSelect" class="role-select" style="border:1px solid #DFE1E6;" onchange="onEditorPisoChange()">
               <option value="SOTANO">Sótano (Almacén)</option>
+              <option value="PISO_1">Piso 1 (Sala de Ventas)</option>
+              <option value="PISO_2">Piso 2 (Exhibición)</option>
               <option value="PISO_3">Piso 3 (Bodega)</option>
               <option value="PISO_4">Piso 4 (Bodega)</option>
               <option value="PISO_5">Piso 5 (Bodega)</option>
@@ -130,6 +134,7 @@
           <button class="btn btn-primary btn-sm" id="modeRectBtn" onclick="setEditorMode('DRAW_RECT')">▭ Dibujar Estantería (Auto N°)</button>
           <button class="btn btn-success btn-sm" onclick="openInsertIntermediatePrompt()">➕ Insertar entre estanterías</button>
           <button class="btn btn-primary btn-sm" onclick="applyAllRacks2x5()" title="Aplicar 2 niveles (A, B) y 5 columnas a todas las estanterías">📐 Todas 2×5 (A-B)</button>
+          <button class="btn btn-success btn-sm" onclick="runCargarPilotoDemo()" title="Ubica aleatoriamente los 10 ítems de las facturas piloto en tus estanterías">🎲 Ubicar 10 Ítems Piloto</button>
           <button class="btn btn-warning btn-sm" id="modeDoorBtn" onclick="setEditorMode('SET_DOOR')">🚪 Marcar Puerta / Entrega</button>
           <span id="editorHint" style="font-size:12px; color:var(--trello-muted); align-self:center;"></span>
         </div>

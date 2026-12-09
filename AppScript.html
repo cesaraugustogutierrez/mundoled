@@ -114,7 +114,7 @@
   }
 
   function isFloorRole() {
-    return ['SOTANO', 'PISO_3', 'PISO_4', 'PISO_5'].includes(APP.role);
+    return ['SOTANO', 'PISO_1', 'PISO_2', 'PISO_3', 'PISO_4', 'PISO_5'].includes(APP.role);
   }
 
   /* ================== TABLERO KANBAN ESTILO TRELLO ================== */
@@ -783,18 +783,19 @@
       }
 
       const fullText = allLines.join('\n');
-      const numMatch = fullText.match(/No\.\s*([A-Z]{2,6}\d+)/i);
+      const numMatch = fullText.match(/No\.\s*([A-Z]{2,6}\d+)/i) || fullText.match(/\b(FECL\d+)\b/i);
       const fechaMatch = fullText.match(/(\d{4}-\d{2}-\d{2})/);
-      const clienteMatch = fullText.match(/Cliente:\s*(.+?)(?:\s+Código:|\n|$)/i);
+      const clienteMatch = fullText.match(/(?:Cliente|Comprador):\s*(.+?)(?:\s+Código:|\n|$)/i);
       const vendedorMatch = fullText.match(/Vendedor:\s*(.+?)(?:\s+Pedido|\n|$)/i);
 
       const items = [];
-      const itemRegex = /^(\d+)\s+(\d{6,10})\s+(.+?)\s+(UND|CJ|MTR|PAR|ROL|KIT|PZA|SET|GLB|KG|LT)\s+(\d+(?:[.,]\d+)?)\s+\$/i;
-      const stopWordsRegex = /^(Pasados|Impresa|Autorizaci|SUBTOTAL|\*\*\*|CUFE)/i;
+      const itemRegexOrion = /^(\d+)\s+(\d{6,10})\s+(.+?)\s+(UND|CJ|MTR|PAR|ROL|KIT|PZA|SET|GLB|KG|LT|NAR)\s+(\d+(?:[.,]\d+)?)\s+\$/i;
+      const itemRegexTaxxa = /^(\d+)\s+(\d{6,10})\s+(.+?)\s+[\d.,]+\s+(UND|CJ|MTR|PAR|ROL|KIT|PZA|SET|GLB|KG|LT|NAR)\s+(\d+(?:[.,]\d+)?)\s+[\d.,]+%/i;
+      const stopWordsRegex = /^(Pasados|Impresa|Autorizaci|SUBTOTAL|\*\*\*|CUFE|Valor en Letras)/i;
 
       for (let i = 0; i < allLines.length; i++) {
         const line = allLines[i];
-        const m = line.match(itemRegex);
+        const m = line.match(itemRegexOrion) || line.match(itemRegexTaxxa);
         if (m) {
           items.push({
             linea: Number(m[1]),
@@ -805,7 +806,7 @@
           });
         } else if (items.length > 0 && !stopWordsRegex.test(line) && !/^\d+\s+\d{6,10}/.test(line)) {
           // Continuación de descripción multilínea (ej. LSL30300WH CIGLA-DRITE)
-          if (i > 0 && itemRegex.test(allLines[i - 1]) && line.length < 60 && !line.includes('$')) {
+          if (i > 0 && (itemRegexOrion.test(allLines[i - 1]) || itemRegexTaxxa.test(allLines[i - 1])) && line.length < 60 && !line.includes('$')) {
             items[items.length - 1].descripcion += ' ' + line;
           }
         }
@@ -946,7 +947,14 @@
 
   /* ================== UTILIDADES ================== */
   function pisoLabel(pisoId) {
-    const map = { SOTANO: 'Sótano', PISO_3: 'Piso 3', PISO_4: 'Piso 4', PISO_5: 'Piso 5' };
+    const map = {
+      SOTANO: 'Sótano',
+      PISO_1: 'Piso 1',
+      PISO_2: 'Piso 2',
+      PISO_3: 'Piso 3',
+      PISO_4: 'Piso 4',
+      PISO_5: 'Piso 5'
+    };
     return map[pisoId] || pisoId || 'Sin piso';
   }
 

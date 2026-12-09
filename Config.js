@@ -18,6 +18,8 @@ const APP_CONFIG = {
   },
   PISOS: [
     { id: 'SOTANO', nombre: 'Sótano (Almacén)', color: '#89609E', orden: 0 },
+    { id: 'PISO_1', nombre: 'Piso 1 (Sala de Ventas)', color: '#00B8D9', orden: 1 },
+    { id: 'PISO_2', nombre: 'Piso 2 (Exhibición)', color: '#CD5A91', orden: 2 },
     { id: 'PISO_3', nombre: 'Piso 3 (Bodega)', color: '#0079BF', orden: 3 },
     { id: 'PISO_4', nombre: 'Piso 4 (Bodega)', color: '#519839', orden: 4 },
     { id: 'PISO_5', nombre: 'Piso 5 (Bodega)', color: '#D29034', orden: 5 }
@@ -107,12 +109,17 @@ function ensureSheetsSetup() {
     }
   });
 
-  // Inicializar pisos en Planos_Pisos si está vacía
+  // Inicializar pisos faltantes en Planos_Pisos
   const planosSheet = ss.getSheetByName(APP_CONFIG.SHEETS.PLANOS);
-  if (planosSheet.getLastRow() === 1) {
-    const now = new Date().toISOString();
-    const rows = APP_CONFIG.PISOS.map((p) => [p.id, p.nombre, '', 1000, 1900, now]);
-    planosSheet.getRange(2, 1, rows.length, 6).setValues(rows);
+  const now = new Date().toISOString();
+  const existingPlanos = planosSheet.getLastRow() > 1
+    ? planosSheet.getRange(2, 1, planosSheet.getLastRow() - 1, 1).getValues().map((r) => r[0])
+    : [];
+  const missingPlanos = APP_CONFIG.PISOS
+    .filter((p) => !existingPlanos.includes(p.id))
+    .map((p) => [p.id, p.nombre, '', 1000, 1900, now]);
+  if (missingPlanos.length > 0) {
+    planosSheet.getRange(planosSheet.getLastRow() + 1, 1, missingPlanos.length, 6).setValues(missingPlanos);
   }
 
   // Inicializar códigos ignorados por defecto si está vacía
